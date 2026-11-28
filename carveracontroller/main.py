@@ -10759,8 +10759,71 @@ def normalize_bool_settings():
             config_write_one(section, key, "0")
 
 
+# Config schema version, stored as "MAJOR.MINOR" in [carvera] config_schema_version.
+#
+# - Minor bump (1.0 -> 1.1): fields were only added. No migration is needed;
+#   the stored version is simply raised. An older app with the same major
+#   version can still use the config, since it ignores keys it doesn't know.
+# - Major bump (1.x -> 2.0): a field was removed, renamed or changed meaning.
+#   Add a _migrate_to_vN() step to CONFIG_MIGRATIONS for the new major version.
+CONFIG_SCHEMA_VERSION = (1, 0)
+CONFIG_SCHEMA_KEY = "config_schema_version"
+# Configs written before the schema version existed are treated as 0.0.
+LEGACY_SCHEMA_VERSION = (0, 0)
+
+
+def parse_schema_version(text):
+    """Return "MAJOR.MINOR" (or "MAJOR") as a (major, minor) tuple, or None if invalid."""
+    try:
+        parts = [int(part) for part in str(text).strip().split(".")]
+    except ValueError:
+        return None
+    if len(parts) == 1:
+        parts.append(0)
+    if len(parts) != 2 or any(part < 0 for part in parts):
+        return None
+    return tuple(parts)
+
+
+def format_schema_version(version):
+    return ".".join(str(part) for part in version)
+
+
 def migrate_config(new_install):
-    """Apply upgrade migrations. Each one saves only the keys it changes."""
+    """Bring the config up to CONFIG_SCHEMA_VERSION. Each step saves only the keys it changes."""
+    current = format_schema_version(CONFIG_SCHEMA_VERSION)
+    if new_install:
+        config_write_one("carvera", "tutorial_completed", "0")
+        config_write_one("carvera", CONFIG_SCHEMA_KEY, current)
+        return
+
+    stored_text = Config.get("carvera", CONFIG_SCHEMA_KEY, fallback="")
+    stored = parse_schema_version(stored_text) or LEGACY_SCHEMA_VERSION
+    if stored[0] > CONFIG_SCHEMA_VERSION[0]:
+        logger.warning(
+            f"Config schema version {stored_text} has a newer major version than this app "
+            f"supports ({current}); skipping config migrations."
+        )
+        return
+
+    # Run the step for every major version newer than the stored one, oldest
+    # first, so an old config is upgraded one major version at a time. The
+    # version is saved after each step, so an interrupted upgrade resumes from
+    # the last step that finished.
+    for major, step in CONFIG_MIGRATIONS:
+        if stored[0] < major:
+            step()
+            stored = (major, 0)
+            config_write_one("carvera", CONFIG_SCHEMA_KEY, format_schema_version(stored))
+
+    # Minor versions only add fields, so they need no step. Never lower a newer
+    # minor version written by a later release of the same major version.
+    if stored < CONFIG_SCHEMA_VERSION:
+        config_write_one("carvera", CONFIG_SCHEMA_KEY, current)
+
+
+def _migrate_to_v1():
+    """Migrate configs from before the schema version existed (0.0) to 1.0."""
     normalize_bool_settings()
 
     had_jogging_while_running = Config.has_option("carvera", "allow_jogging_while_machine_running")
@@ -10768,8 +10831,6 @@ def migrate_config(new_install):
         migrate_spindle_on = had_jogging_while_running and Config.getboolean(
             "carvera", "allow_jogging_while_machine_running", fallback=False
         )
-        # Saved even when it matches the default: its presence marks this
-        # migration as done, so a later change to the running flag can't rerun it.
         config_write_one("carvera", "allow_jogging_while_spindle_on", "1" if migrate_spindle_on else "0")
 
     # Migrate legacy VID:PID:SERIAL stored in usb_device_id.
@@ -10788,10 +10849,15 @@ def migrate_config(new_install):
             config_write_one("carvera", new_key, Config.get("carvera", old_key))
         config_remove_one("carvera", old_key)
 
-    # A missing section is a new install. An existing section without the key
-    # is an upgrade, and those users already know the workflow.
+    # Existing users already know the workflow, so they skip the tour.
     if not Config.has_option("carvera", "tutorial_completed"):
-        config_write_one("carvera", "tutorial_completed", "0" if new_install else "1")
+        config_write_one("carvera", "tutorial_completed", "1")
+
+
+# One migration step per major schema version, oldest first. For a major bump,
+# add a _migrate_to_vN() function, append (N, _migrate_to_vN) here and set
+# CONFIG_SCHEMA_VERSION to (N, 0). Never edit an earlier step.
+CONFIG_MIGRATIONS = ((1, _migrate_to_v1),)
 
 
 def load_constants():
