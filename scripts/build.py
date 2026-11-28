@@ -312,10 +312,12 @@ def find_wix() -> str:
 def ensure_wix_ui_extension(wix: str) -> None:
     """Install the WiX UI extension (the installer dialogs) into the global cache if missing."""
     wanted = f"{WIX_UI_EXTENSION} {WIX_VERSION}"
+    # No check=True: `wix extension list` exits with code 2 when no extensions are
+    # installed yet (as on a fresh CI runner). Treat that the same as "not listed".
     listed = subprocess.run(
-        [wix, "extension", "list", "-g", "-acceptEula", WIX_EULA_ID], capture_output=True, text=True, check=True
+        [wix, "extension", "list", "-g", "-acceptEula", WIX_EULA_ID], capture_output=True, text=True
     )
-    if wanted in listed.stdout:
+    if listed.returncode == 0 and wanted in listed.stdout:
         return
     logger.info(f"Adding WiX extension {wanted}")
     subprocess.run(
