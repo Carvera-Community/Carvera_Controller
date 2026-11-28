@@ -47,7 +47,8 @@
       AllowDowngrades: any version may replace any other. Dev builds are dated
       (26.11.28) and would otherwise "outrank" every 2.x release forever, and it
       also lets someone roll back to an older release. Settings live in the
-      user's profile (~/.kivy), not the install folder, so nothing is lost.
+      user's profile (~/.kivy and %APPDATA%), not the install folder, so
+      nothing is lost.
     -->
     <MajorUpgrade AllowDowngrades="yes" />
 
