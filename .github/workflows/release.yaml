@@ -56,6 +56,16 @@ jobs:
     # This can't be done without a graphics renderer, so we install the Windows-Mesa OpenGL DLL
     # to proviode that.
 
+    # The MSI installer is built with the WiX Toolset, a .NET tool. scripts/build.py
+    # checks the version (WIX_VERSION) and adds the WiX UI extension itself.
+    - name: Set up .NET SDK
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.0.x
+
+    - name: Install WiX Toolset
+      run: dotnet tool install --global wix --version 7.0.1
+
     - name: Build release
       shell: pwsh
       run: |
@@ -64,7 +74,7 @@ jobs:
         } else {
           $version = Get-Date -Format "yyyy.M.d"
         }
-        poetry run python scripts/build.py --os windows --version $version
+        poetry run python scripts/build.py --os windows --msi --version $version
 
     - name: Upload unsigned artifact for SignPath
       if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
@@ -81,6 +91,17 @@ jobs:
       with:
         name: windows-assets-${{ matrix.platform }}
         path: ${{ github.workspace }}/dist/carveracontroller-community-*-windows-x64.exe
+        retention-days: 2
+
+    # Separate artifact so the SignPath "windows-portable-exe" configuration only ever
+    # receives the portable exe. The MSI is not signed yet (needs its own SignPath
+    # artifact configuration).
+    - name: Upload MSI installer artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-msi-assets-${{ matrix.platform }}
+        path: ${{ github.workspace }}/dist/carveracontroller-community-*-windows-x64.msi
+        if-no-files-found: error
         retention-days: 2
 
   build-macos-artifacts:
@@ -644,6 +665,7 @@ jobs:
           fail_on_unmatched_files: false
           files: |
             windows-assets-*/carveracontroller-community-*-windows-x64.exe
+            windows-msi-assets-*/carveracontroller-community-*-windows-x64.msi
             macos-assets-*/carveracontroller-community-*.dmg
             linux-assets-*/carveracontroller-community-*.appimage
             pypi-assets/*.whl
