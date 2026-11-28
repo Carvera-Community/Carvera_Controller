@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WiX source for the Carvera Controller Community MSI installer.
+
+  Built by scripts/build.py (Windows build with the msi option) with roughly:
+  (Note: XML comments may not contain two hyphens in a row, so CLI flags are
+  not spelled out here.)
+    wix build carveracontroller.wxs -arch x64 -acceptEula wix7 -ext WixToolset.UI.wixext
+        -d Version=<MSI version> -d PayloadDir=<dist\carveracontroller>
+        -d IconFile=<icon.ico> -d LicenseRtf=<License.rtf> -o <out.msi>
+
+  An MSI is a database of tables (File, Directory, Component, ...). This file
+  describes the end state we want; `wix build` turns it into those tables and
+  Windows Installer (msiexec) works out how to get there, including uninstall,
+  repair and rollback.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <!--
+    UpgradeCode: the permanent identity of this product family. NEVER change it.
+    A new version finds and replaces an installed one by this GUID; a different
+    GUID would make Windows treat it as an unrelated product installed alongside.
+
+    ProductCode and PackageCode are left out on purpose: WiX generates fresh ones
+    for every build, which is what a "major upgrade" needs.
+
+    Version: MSI compares only the first three fields (major.minor.build), each
+    capped at 255.255.65535. build.py maps release and dev versions to fit.
+
+    Scope="perUserOrMachine" makes a dual-purpose package: the same MSI can
+    install for everyone (Program Files, needs admin) or just the current user
+    (%LocalAppData%\Programs, no admin). The installer UI below lets the person
+    choose. Caveat: an upgrade only finds an earlier install of the SAME scope.
+  -->
+  <Package
+      Name="Carvera Controller Community"
+      Manufacturer="Carvera-Community"
+      Version="$(var.Version)"
+      UpgradeCode="76618db6-ebdf-41e2-a41f-905c8877389a"
+      Scope="perUserOrMachine">
+
+    <!--
+      MajorUpgrade: when installing, remove any installed version that shares
+      the UpgradeCode, then install this one. Users only ever have one copy.
+
+      AllowDowngrades: any version may replace any other. Dev builds are dated
+      (26.11.28) and would otherwise "outrank" every 2.x release forever, and it
+      also lets someone roll back to an older release. Settings live in the
+      user's profile (~/.kivy), not the install folder, so nothing is lost.
+    -->
+    <MajorUpgrade AllowDowngrades="yes" />
+
+    <!-- Put the compressed files (a .cab) inside the .msi so it is one file to ship. -->
+    <MediaTemplate EmbedCab="yes" />
+
+    <!--
+      Add/Remove Programs ("Settings > Apps") details. These are ordinary MSI
+      properties with reserved ARP* names that Windows reads from the install.
+      The Icon element stores the .ico inside the MSI so ARP and the shortcuts
+      can use it even before (or after) the app's files exist.
+    -->
+    <Icon Id="AppIcon.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Carvera-Community/Carvera_Controller" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Carvera-Community/Carvera_Controller/issues" />
+    <!--
+      ARPINSTALLLOCATION is not filled in automatically. APPLICATIONFOLDER only gets
+      its final path during "costing", so copy it across right after that step.
+    -->
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[APPLICATIONFOLDER]" After="CostFinalize" />
+
+    <!--
+      Directory tree. ProgramFiles64Folder is a standard Windows location:
+      C:\Program Files for a per-machine install, redirected by Windows to
+      %LocalAppData%\Programs for a per-user one. APPLICATIONFOLDER is our
+      folder inside it; WixUI_Advanced requires exactly that Id.
+    -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="APPLICATIONFOLDER" Name="Carvera Controller Community" />
+    </StandardDirectory>
+
+    <!-- Standard Windows folders for shortcuts (resolved per-machine or per-user at install time). -->
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!--
+      Features: user-visible, independently selectable parts of the install.
+      Main is required (AllowAbsent="no"); the Desktop shortcut can be turned
+      off in the installer's feature tree or from the command line with
+      msiexec /i ... ADDLOCAL=Main
+
+      <Files> harvests the whole PyInstaller onedir output: WiX creates one
+      Component per file, with a GUID derived from its install path so the
+      GUID stays stable between builds (important for upgrades and repair).
+    -->
+    <Feature Id="Main" Title="Carvera Controller Community" AllowAbsent="no">
+      <Files Directory="APPLICATIONFOLDER" Include="$(var.PayloadDir)\**" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="InstallScopeMarker" />
+    </Feature>
+    <Feature Id="DesktopShortcutFeature" Title="Desktop shortcut">
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <!--
+      Shortcuts. Every Component needs a KeyPath: the one resource Windows
+      Installer checks to decide "is this component installed?". A shortcut
+      cannot be a KeyPath, so each shortcut component also writes a small
+      registry value that serves as its KeyPath. ICE38 requires that value to
+      be under HKCU, because Start Menu and Desktop are user-profile folders.
+
+      These are "non-advertised" shortcuts: plain .lnk files pointing straight
+      at the exe. (Advertised shortcuts route through Windows Installer and can
+      trigger surprise self-repairs, which is rarely wanted.)
+    -->
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
+      <Shortcut
+          Id="StartMenuShortcutLnk"
+          Name="Carvera Controller Community"
+          Description="Controller for the Carvera CNC"
+          Target="[APPLICATIONFOLDER]carveracontroller.exe"
+          WorkingDirectory="APPLICATIONFOLDER"
+          Icon="AppIcon.ico" />
+      <RegistryValue
+          Root="HKCU"
+          Key="Software\Carvera-Community\Carvera Controller Community"
+          Name="StartMenuShortcut"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+    </Component>
+
+    <!--
+      Install-scope marker. HKMU means HKLM for an all-users install and HKCU
+      for a just-you install, so WHERE this value exists records the scope of
+      the installed copy. The searches below read it back on the next install.
+    -->
+    <Component Id="InstallScopeMarker" Directory="APPLICATIONFOLDER">
+      <RegistryValue
+          Root="HKMU"
+          Key="Software\Carvera-Community\Carvera Controller Community"
+          Name="InstallScope"
+          Type="string"
+          Value="installed"
+          KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder">
+      <Shortcut
+          Id="DesktopShortcutLnk"
+          Name="Carvera Controller Community"
+          Description="Controller for the Carvera CNC"
+          Target="[APPLICATIONFOLDER]carveracontroller.exe"
+          WorkingDirectory="APPLICATIONFOLDER"
+          Icon="AppIcon.ico" />
+      <RegistryValue
+          Root="HKCU"
+          Key="Software\Carvera-Community\Carvera Controller Community"
+          Name="DesktopShortcut"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+    </Component>
+
+    <!--
+      Installer UI. WixUI_Advanced is a ready-made dialog set from the
+      WixToolset.UI.wixext extension: Welcome + licence, then "Install just for
+      you / for all users", then an optional Advanced page with the folder and
+      the feature tree (where the Desktop shortcut can be turned off).
+
+      ApplicationFolderName: the folder name the dialogs show and use.
+      WixAppFolder: which scope radio button starts selected.
+      WixUILicenseRtf: the licence text (RTF only), generated from LICENSE by
+      build.py.
+    -->
+    <Property Id="ApplicationFolderName" Value="Carvera Controller Community" />
+    <Property Id="WixAppFolder" Value="WixPerMachineFolder" />
+
+    <!--
+      Install-scope guard.
+
+      A dual-scope package uses the same component GUIDs in both scopes, and
+      Windows Installer reference-counts components by GUID across scopes. If
+      both an all-users and a just-you copy were installed, removing one would
+      leave its files behind ("another client exists"). MajorUpgrade cannot
+      bridge the two either: it only finds installs in its own scope. So only
+      one scope may be installed at a time:
+
+        installed already | quick Install defaults to | other scope
+        nothing           | all users                 | allowed
+        all users         | all users (upgrade)       | blocked
+        just you          | just you (upgrade)        | blocked (remove it first)
+
+      Detection reads the InstallScope marker written by InstallScopeMarker.
+    -->
+    <Property Id="CARVERA_MACHINE_INSTALL">
+      <RegistrySearch Id="FindMachineInstall" Root="HKLM" Bitness="always64" Type="raw"
+          Key="Software\Carvera-Community\Carvera Controller Community" Name="InstallScope" />
+    </Property>
+    <Property Id="CARVERA_USER_INSTALL">
+      <RegistrySearch Id="FindUserInstall" Root="HKCU" Bitness="always64" Type="raw"
+          Key="Software\Carvera-Community\Carvera Controller Community" Name="InstallScope" />
+    </Property>
+
+    <!--
+      Default scope for the one-click "Install" button and the scope page.
+
+      perUserOrMachine defaults MSIINSTALLPERUSER=1, so Windows Installer starts
+      out per-user (it clears ALLUSERS), and WixUI_Advanced's quick path then
+      picks the per-user folder. Setting ALLUSERS=1 in the UI sequence before
+      WixUI_Advanced chooses a folder makes all users the default, unless a
+      just-you copy exists, in which case staying per-user lets it upgrade.
+      Silent installs skip the UI sequence: pass ALLUSERS=1 for all users.
+
+      Order matters. FindRelatedProducts (the MajorUpgrade search) only finds
+      installs in the CURRENT scope, and once it has run in the UI sequence the
+      server skips it ("already done on client side"). Normally it runs before
+      AppSearch, so it is moved here to run after the registry searches and
+      after the default scope is set. If the person then switches scope while
+      a copy is installed, the guard below stops the install.
+    -->
+    <SetProperty Id="ALLUSERS" Value="1" Sequence="ui" After="AppSearch"
+        Condition="NOT Installed AND NOT CARVERA_USER_INSTALL" />
+    <SetProperty Id="WixAppFolder" Value="WixPerUserFolder" Sequence="ui" After="SetALLUSERS"
+        Condition="NOT Installed AND CARVERA_USER_INSTALL" />
+    <InstallUISequence>
+      <FindRelatedProducts After="SetWixAppFolder" />
+    </InstallUISequence>
+
+    <!--
+      All-users folder. Windows resolves ProgramFiles64Folder once at startup
+      for the starting scope, which is per-user here, so it would point into
+      %LocalAppData%\Programs. ProgramW6432 is the real 64-bit Program Files.
+    -->
+    <SetProperty Id="WixPerMachineFolder" Value="[%ProgramW6432]\[ApplicationFolderName]"
+        Sequence="both" After="WixSetDefaultPerMachine64Folder" />
+
+    <!--
+      The guard itself: built-in "error" custom actions. They run at the start
+      of the install transaction, right after the registry searches and before
+      anything is changed, show the message and end the install. In the execute
+      sequence ALLUSERS is set only for an all-users install.
+    -->
+    <CustomAction Id="BlockUserInstallOverMachine"
+        Error="Carvera Controller Community is already installed for all users of this computer. Run this installer again and choose &quot;Install for all users&quot; to upgrade it." />
+    <CustomAction Id="BlockMachineInstallOverUser"
+        Error="Carvera Controller Community is installed just for you. To install it for all users, first remove it in Settings &gt; Apps, then run this installer again. Your settings are kept." />
+    <InstallExecuteSequence>
+      <Custom Action="BlockUserInstallOverMachine" After="AppSearch"
+          Condition="NOT Installed AND NOT ALLUSERS AND CARVERA_MACHINE_INSTALL" />
+      <Custom Action="BlockMachineInstallOverUser" After="BlockUserInstallOverMachine"
+          Condition="NOT Installed AND ALLUSERS AND CARVERA_USER_INSTALL" />
+    </InstallExecuteSequence>
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="WixUI_Advanced" />
+
+  </Package>
+</Wix>
