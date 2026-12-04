@@ -2,6 +2,7 @@
 #:import Factory kivy.factory.Factory
 #:import digitize_v carveracontroller.Utils.digitize_v
 #:import tr carveracontroller.__main__.tr
+#:import StaticMatplotFigureTwinx carveracontroller.ui.graph_widget_twinx
 #:import _ carveracontroller.ui.LocalFilePicker
 #:import _ carveracontroller.ui.common
 #:import _ carveracontroller.ui.config_run
@@ -30,6 +31,7 @@
 #:include ui/DropDownSplitter.kv
 #:include ui/common/action_button.kv
 #:include ui/file_browser/FileBrowserPopup.kv
+#:include ui/file_sim_info/FileSimInfoPopup.kv
 #:include ui/config_run/CoordPopup.kv
 #:include ui/CmdPaneTab.kv
 #:include ui/GCodePageBar.kv
@@ -37,11 +39,13 @@
 #:include addons/probing/ProbingPopup.kv
 #:include ui/popups/set_position/set_position.kv
 #:include ui/popups/adv_calibrate/adv_calibrate.kv
+#:include ui/popups/tool_comp/tool_comp.kv
 #:include addons/cmm_workbench/ui/CMMWorkbenchPopup.kv
 #:include addons/facing/FacingWizardPopup.kv
 #:include addons/stock/ui/StockSettingsPopup.kv
 #:include addons/beds/ui/BedSettingsPopup.kv
 #:include addons/camera/CameraControls.kv
+#:include ui/GraphControls.kv
 
 <Label>:
     font_name: app.theme.font_default
@@ -794,14 +798,17 @@
     change_dropdown: change_dropdown
     status_tlo: status_tlo
     status_wpvoltage: status_wpvoltage
+    status_comp_mode: status_comp_mode
+    status_tool_dia: status_tool_dia
+    status_tool_wear: status_tool_wear
     disabled: app.state != 'Idle'
     DropDownHint:
         text: tr._('Tool Status')
     BoxLayout:
         orientation: 'vertical'
         size_hint_y: None
-        height: '40dp'
         padding: '0.5dp'
+        height: self.padding[1] + self.padding[3] + status_tlo.height + status_wpvoltage.height + status_comp_mode.height + status_tool_dia.height + status_tool_wear.height
         canvas.before:
             Color:
                 rgba: app.theme.surface
@@ -816,7 +823,26 @@
             id: status_wpvoltage
             title: tr._('Probe:  ')
             value: '0.00v'
-            disabled: app.model == 'CA1' or app.model == 'Z1'
+            height: 0 if app.model == 'Z1' or app.model == 'CA1' else dp(20)
+            opacity: 0 if app.model == 'Z1' or app.model == 'CA1' else 1
+        StatusContent:
+            id: status_comp_mode
+            title: tr._('Comp:  ')
+            value: tr._('None')
+            color: app.theme.active_color if self.value != tr._('None') else self.default_color
+        StatusContent:
+            id: status_tool_dia
+            title: tr._('Dia:  ')
+            value: '0.000'
+            height: 0 if status_comp_mode.value == tr._('None') else dp(20)
+            opacity: 0 if status_comp_mode.value == tr._('None') else 1
+        StatusContent:
+            id: status_tool_wear
+            title: tr._('Wear:  ')
+            value: '0.000'
+            height: 0 if status_comp_mode.value == tr._('None') else dp(20)
+            opacity: 0 if status_comp_mode.value == tr._('None') else 1
+
     DropDownHint:
         text: tr._('Laser Mode')
     BoxLayout:
@@ -899,6 +925,14 @@
         on_release:
             root.select('Third Item')
             app.root.controller.unclampToolCommand()
+    Button:
+        text: tr._('Cutter Comp')
+        size_hint_y: None
+        height: '40dp'
+        disabled: not (app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.4.0"))
+        on_release:
+            root.select('Third Item')
+            app.root.open_tool_comp_popup()
 
 <LaserDropDown>:
     switch: switch
@@ -2621,6 +2655,7 @@
     gcode_viewer_container: gcode_viewer_container
     gcode_play_slider: gcode_play_slider
     sim_stats_hud: sim_stats_hud
+    graph_chart: graph_chart
 
     BoxLayout:
         padding: [app.safe_area_padding[0] + dp(5), app.safe_area_padding[1] + dp(5), app.safe_area_padding[2] + dp(5), app.safe_area_padding[3] + dp(5)]
@@ -3278,6 +3313,10 @@
                             camera_view: camera_view
                             tool_bar: tool_bar
                             gcode_ctl_bar: gcode_ctl_bar
+                            bottom_dock: bottom_dock
+                            camera_toggle_btn: camera_toggle_btn
+                            graph_toggle_btn: graph_toggle_btn
+                            collapsed_peer_strip: collapsed_peer_strip
                             BoxLayout:
                                 orientation: 'vertical'
                                 pos: float_layout.pos
@@ -3287,42 +3326,109 @@
                                     size_hint_y: 1
                                     orientation: 'vertical'
                                 CollapsibleSplitter:
-                                    id: camera_splitter
+                                    id: bottom_dock
                                     sizable_from: 'top'
                                     collapsed: True
                                     size_hint_y: None
-                                    strip_size: '5dp' if app.supports_camera else 0
+                                    strip_size: '5dp'
                                     min_size: self.strip_size
                                     keep_within_parent: True
-                                    opacity: 1 if app.supports_camera else 0
-                                    disabled: not app.supports_camera
                                     canvas.before:
                                         Color:
                                             rgba: app.theme.surface
                                         Rectangle:
                                             pos: self.x, self.y + self.height - self.strip_size
                                             size: self.width, self.strip_size
-                                    FloatLayout:
-                                        canvas.before:
-                                            Color:
-                                                rgba: app.theme.bg
-                                            Rectangle:
-                                                pos: self.pos
-                                                size: self.size
-                                        CameraView:
-                                            id: camera_view
-                                            pos: self.parent.pos
-                                            size: self.parent.size
-                                            brightness: app.camera_brightness
-                                            contrast: app.camera_contrast
-                                            gamma: app.camera_gamma
-                                        CameraReconnectSpinner:
-                                            active: app.camera_reconnecting
-                                            pos: self.parent.pos
-                                            size: self.parent.size
-                                        CameraControls:
-                                            id: camera_controls
-                                            pos_hint: {'x': 0, 'top': 1}
+                                    BoxLayout:
+                                        id: bottom_dock_body
+                                        orientation: 'horizontal'
+                                        FloatLayout:
+                                            id: camera_pane
+                                            size_hint_x: None
+                                            width: 0
+                                            opacity: 0
+                                            disabled: True
+                                            canvas.before:
+                                                Color:
+                                                    rgba: app.theme.bg
+                                                Rectangle:
+                                                    pos: self.pos
+                                                    size: self.size
+                                            CameraView:
+                                                id: camera_view
+                                                pos: self.parent.pos
+                                                size: self.parent.size
+                                                brightness: app.camera_brightness
+                                                contrast: app.camera_contrast
+                                                gamma: app.camera_gamma
+                                            CameraReconnectSpinner:
+                                                active: app.camera_reconnecting
+                                                pos: self.parent.pos
+                                                size: self.parent.size
+                                            CameraControls:
+                                                id: camera_controls
+                                                x: self.parent.x + dp(4) if self.parent else 0
+                                                y: self.parent.top - self.height - dp(4) if self.parent else 0
+                                        Splitter:
+                                            id: graph_pane
+                                            sizable_from: 'left'
+                                            size_hint_x: None
+                                            width: 0
+                                            strip_size: 0
+                                            min_size: 0
+                                            keep_within_parent: True
+                                            canvas.before:
+                                                Color:
+                                                    rgba: app.theme.surface
+                                                Rectangle:
+                                                    pos: self.x, self.y
+                                                    size: self.strip_size, self.height
+                                            FloatLayout:
+                                                canvas.before:
+                                                    Color:
+                                                        rgba: app.theme.graph_bg
+                                                    Rectangle:
+                                                        pos: self.pos
+                                                        size: self.size
+                                                BoxLayout:
+                                                    # Right inset clears the 25dp buttons and their 4dp margin.
+                                                    padding: [dp(10), dp(10), dp(10) + dp(25) + dp(4), dp(10)]
+                                                    size_hint: None, None
+                                                    pos: self.parent.pos
+                                                    size: self.parent.size
+                                                    StaticMatplotFigureTwinx:
+                                                        id: graph_chart
+                                                GraphControls:
+                                                    id: graph_controls
+                                                    line1_metric: root.graph_line1_metric
+                                                    line2_metric: root.graph_line2_metric
+                                                    time_range: root.graph_time_range
+                                                    granularity: root.graph_granularity
+                                                    opacity: 1 if root.graph_pane_open else 0
+                                                    disabled: not root.graph_pane_open
+                                                TransparentButton:
+                                                    size_hint: None, None
+                                                    width: '25dp'
+                                                    height: '25dp'
+                                                    x: self.parent.right - self.width - dp(4) if self.parent else 0
+                                                    y: self.parent.y + dp(4) if self.parent else 0
+                                                    icon_size: 16
+                                                    chrome: True
+                                                    opacity: 1 if root.graph_pane_open else 0
+                                                    disabled: not root.graph_pane_open
+                                                    icon: 'data/start.png' if root.graph_updates_paused else 'data/suspend.png'
+                                                    tooltip_txt: tr._('Resume graph') if root.graph_updates_paused else tr._('Pause graph')
+                                                    on_release: root.toggle_graph_updates()
+                                Widget:
+                                    id: collapsed_peer_strip
+                                    size_hint_y: None
+                                    height: 0
+                                    canvas.before:
+                                        Color:
+                                            rgba: app.theme.surface
+                                        Rectangle:
+                                            pos: self.pos
+                                            size: self.size
                             SimStatsHud:
                                 id: sim_stats_hud
                                 x: float_layout.x + dp(8)
@@ -3410,8 +3516,8 @@
                                 spacing: dp(4) if app.show_gcode_ctl_bar else 0
                                 opacity: 1 if app.show_gcode_ctl_bar else 0
                                 x: gcode_viewer_container.x
-                                # Lift clear of the camera handle when that button sits on the viewer edge.
-                                y: gcode_viewer_container.y + (dp(26) if app.supports_camera else dp(8))
+                                # Lift clear of the dock toggle buttons (graph, and camera when present) that sit on the viewer edge.
+                                y: gcode_viewer_container.y + dp(30)
                                 AnchorLayout:
                                     size_hint_y: None
                                     height: dp(44) if app.show_gcode_ctl_bar else 0
@@ -3477,16 +3583,16 @@
                                     value: 1000
                                     disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
                             TransparentButton:
+                                id: camera_toggle_btn
                                 size_hint: None, None
                                 size: '70dp', '28dp'
                                 icon: 'data/camera.png'
                                 icon_size: 17
-                                active: app.camera_streaming
+                                active: root.camera_pane_open
                                 recording: app.timelapse_recording
                                 opacity: 1 if app.supports_camera else 0
                                 disabled: not app.supports_camera
-                                tooltip_txt: tr._('Hide camera') if app.camera_streaming else tr._('Show camera')
-                                pos: camera_splitter.center_x - self.width / 2, float_layout.y if camera_splitter.collapsed else (camera_splitter.top - camera_splitter.strip_size / 2 - self.height / 2)
+                                tooltip_txt: tr._('Hide camera') if root.camera_pane_open else tr._('Show camera')
                                 canvas.before:
                                     Color:
                                         rgba: app.theme.surface
@@ -3494,7 +3600,23 @@
                                         pos: self.pos
                                         size: self.size
                                         radius: [dp(app.theme.radius_m),]
-                                on_release: camera_splitter.toggle_collapsed()
+                                on_release: root.toggle_camera_pane()
+                            TransparentButton:
+                                id: graph_toggle_btn
+                                size_hint: None, None
+                                size: '70dp', '28dp'
+                                icon: 'data/chart-bell-curve-cumulative.png'
+                                icon_size: 17
+                                active: root.graph_pane_open
+                                tooltip_txt: tr._('Hide monitoring graph') if root.graph_pane_open else tr._('Show monitoring graph')
+                                canvas.before:
+                                    Color:
+                                        rgba: app.theme.surface
+                                    RoundedRectangle:
+                                        pos: self.pos
+                                        size: self.size
+                                        radius: [dp(app.theme.radius_m),]
+                                on_release: root.toggle_graph_pane()
 
             SettingPage:
                 name: 'Setting'
@@ -4578,52 +4700,35 @@
                     helpPath: "https://carvera-community.gitbook.io/docs/controller/features/wcs-rotation"
 
 
-# Solid disabled look (no faded theme atlas / no ghost text): mute bg + text vs enabled row.
-<OpaqueDisabledButton@Button>:
-    chrome: False
-    use_theme_text: False
-    color: app.theme.text
-    disabled_color: app.theme.text_disabled
-    background_disabled_normal: 'atlas://data/images/defaulttheme/button'
-    background_disabled_down: 'atlas://data/images/defaulttheme/button_pressed'
-    on_disabled:
-        self.background_color = (app.theme.text_secondary if self.disabled else app.theme.text)
-    on_parent:
-        self.background_color = (app.theme.text_secondary if self.disabled else app.theme.text)
-
 <GCodeLineContextMenu>:
     size_hint: None, None
-    size: dp(250), dp(86)
+    size: dp(250), dp(78)
 
     BoxLayout:
         orientation: 'vertical'
         padding: 0
         spacing: 0
         pos_hint:{'top': 1,'right':1}
-        
+
         # Resume playback option
         Button:
             id: resume_option
             text: 'Resume at this line on next run'
-            chrome: False
-            use_theme_text: False
+            corner_radii: dp(app.theme.radius_s), dp(app.theme.radius_s), 0, 0
             size_hint_y: None
             height: dp(26)
             font_size: '15sp'
-            background_color: app.theme.text
-            color: app.theme.text
-            pos_hint:{'top': 1,'right':1}
             disabled: app.root.gcode_cannot_visualise
             on_press: root.resume_at_line()
-        
+
         # Clear resume at line option
-        OpaqueDisabledButton:
+        Button:
             id: clear_resume_option
             text: 'Clear resume at line'
+            corner_radii: 0, 0, 0, 0
             size_hint_y: None
             height: dp(26)
             font_size: '15sp'
-            pos_hint:{'top': 1,'right':1}
             disabled: not app.root.coord_popup.cbx_startline.active
             on_press: root.clear_resume_at_line()
 
@@ -4631,12 +4736,8 @@
         Button:
             id: cancel_option
             text: 'Cancel'
-            chrome: False
-            use_theme_text: False
+            corner_radii: 0, 0, dp(app.theme.radius_s), dp(app.theme.radius_s)
             size_hint_y: None
             height: dp(26)
             font_size: '15sp'
-            background_color: app.theme.text
-            color: app.theme.text
-            pos_hint:{'top': 1,'right':1}
-            on_press: root.dismiss() 
+            on_press: root.dismiss()

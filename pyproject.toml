@@ -32,6 +32,7 @@ pyusb = "^1.2.1"
 libusb-package = "^1.0.26"
 pyquicklz = "^1.4.1"
 hid = "^1.0.7"
+kivy-matplotlib-widget = "^0.16.0"
 ezdxf = "^1.3.0"
 numpy = ">=1.24,<3"
 Pillow = "^11.0"
@@ -44,13 +45,14 @@ cython = "^3.1.2"
 toml = "^0.10.2"
 virtualenv = ">=20.31.2,<22.0.0"
 buildozer = "^1.5.0"
+towncrier = "^26.9.0"
 
 [tool.poetry.group.test.dependencies]
 pytest = "^8.0"
 pytest-timeout = "^2.3"
 
 [tool.poetry.group.lint.dependencies]
-ruff = ">=0.8,<0.17"
+ruff = ">=0.8,<0.18"
 mypy = "^1.13"
 import-linter = "^2.1"
 pre-commit = "^4.0"
@@ -145,3 +147,21 @@ name = "Machine layer is Kivy-free"
 type = "forbidden"
 source_modules = ["carveracontroller.machine"]
 forbidden_modules = ["kivy"]
+
+[tool.towncrier]
+directory = "changelog.d"
+filename = "CHANGELOG.md"
+template = "changelog.d/template.md"
+title_format = "[{version}]"
+
+[[tool.towncrier.type]]
+name = "Enhancement"
+
+[[tool.towncrier.type]]
+name = "Changed"
+
+[[tool.towncrier.type]]
+name = "Fixed"
+
+[[tool.towncrier.type]]
+name = "Removed"
