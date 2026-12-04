@@ -2822,6 +2822,8 @@ class Makera(RelativeLayout):
     alarm_triggered = False
     tool_triggered = False
     _playback_event_active = False
+    _tool_change_event_sent = False
+    _spindle_ran_since_tool_change = False
     _playback_link_lost = False
 
     used_tools = ListProperty()
@@ -3935,11 +3937,55 @@ class Makera(RelativeLayout):
         self._run_playback_event_command("end", outcome)
 
     # -----------------------------------------------------------------------
-    def _run_playback_event_command(self, event, outcome=None):
+    def _update_tool_change_event(self):
+        """Fire the tool change playback event when the machine stops to wait
+        for a manual tool change after it has done some cutting.
+
+        Only tool changes where the spindle has turned since the job started or
+        since the previous tool change are reported. This skips the probe and
+        first tool insertion at the start of a job, which happen while the user
+        is still at the machine, and only notifies when the machine has been
+        cutting unattended and now needs a new tool.
+
+        Runs after _update_playback_event so that a job whose first reported
+        status is already a tool change is still recognised as playing.
+        """
+        if not self._playback_event_active:
+            self._tool_change_event_sent = False
+            self._spindle_ran_since_tool_change = False
+            return
+        if CNC.vars["state"] != "Tool":
+            self._tool_change_event_sent = False
+            if CNC.vars["curspindle"] > 0.0:
+                self._spindle_ran_since_tool_change = True
+            return
+        if self._tool_change_event_sent:
+            return
+        self._tool_change_event_sent = True
+        cut_since_last_change = self._spindle_ran_since_tool_change
+        self._spindle_ran_since_tool_change = False
+        if not cut_since_last_change:
+            return
+        target_tool = CNC.vars["target_tool"]
+        description = (
+            "none (remove current tool)" if target_tool == -1 else self._format_target_tool_text()
+        )
+        self._run_playback_event_command(
+            "tool_change",
+            extra_env={
+                "CARVERA_TOOL_NUMBER": str(target_tool),
+                "CARVERA_TOOL_DESCRIPTION": description,
+            },
+        )
+
+    # -----------------------------------------------------------------------
+    def _run_playback_event_command(self, event, outcome=None, extra_env=None):
         """Run the user-configured shell command for a playback lifecycle event.
 
-        event: "start" or "end"
+        event: "start", "end", or "tool_change" (machine paused mid-job waiting
+               for a manual tool change)
         outcome: for "end" events, one of "success" or "failed_or_cancelled"
+        extra_env: optional additional environment variables for the command
 
         The command is read from the "Controller" settings and only runs if
         playback event commands are enabled there. It is executed asynchronously
@@ -3957,6 +4003,8 @@ class Makera(RelativeLayout):
                 return
             if event == "start":
                 command = Config.get("carvera", "playback_start_command", fallback="").strip()
+            elif event == "tool_change":
+                command = Config.get("carvera", "playback_tool_change_command", fallback="").strip()
             elif outcome == "success":
                 command = Config.get("carvera", "playback_success_command", fallback="").strip()
             else:
@@ -3977,6 +4025,8 @@ class Makera(RelativeLayout):
         env["CARVERA_PLAYBACK_EVENT"] = event
         env["CARVERA_PLAYBACK_OUTCOME"] = outcome or ""
         env["CARVERA_PLAYBACK_FILE"] = filename
+        if extra_env:
+            env.update(extra_env)
 
         def _run(command=command, env=env, event=event, outcome=outcome):
             try:
@@ -8595,6 +8645,7 @@ class Makera(RelativeLayout):
                 machine_not_playing = CNC.vars["playedlines"] <= 0
 
             self._update_playback_event(machine_not_playing)
+            self._update_tool_change_event()
 
             # update progress bar and set selected
             if machine_not_playing:
