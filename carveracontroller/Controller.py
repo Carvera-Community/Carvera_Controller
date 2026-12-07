@@ -1484,7 +1484,11 @@ class Controller:
                 CNC.vars["vacuummode"] = int(s_fields[3])
             if len(s_fields) >= 9 or len(s_fields) == 5:
                 CNC.vars["spindletemp"] = float(s_fields[4])
-            if len(s_fields) >= 8:
+            # 10-value reports put Auto Ext. Out in field 8 and the ionizer (or a
+            # fixed 0) in field 9. Shorter reports keep Auto Ext. Out last.
+            if len(s_fields) >= 10:
+                CNC.vars["extoutmode"] = int(s_fields[8])
+            elif len(s_fields) >= 8:
                 CNC.vars["extoutmode"] = int(s_fields[-1])
         if "T" in d:
             CNC.vars["tool"] = int(d["T"][0])
