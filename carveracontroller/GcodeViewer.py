@@ -910,7 +910,7 @@ class GCodeViewer(Widget):
         self._grid_visible = Config.getboolean("carvera", CONFIG_GRID_VISIBLE_KEY, fallback=True)
         self._path_ghosted = Config.getboolean("carvera", CONFIG_GHOST_PATHS_KEY, fallback=False)
         self._gcode_zoom_revert = Config.getboolean("carvera", CONFIG_GCODE_ZOOM_REVERT, fallback=False)
-        Config.add_callback(self.update_gcode_zoom_rvert)
+        Config.add_callback(self.update_gcode_zoom_revert, "carvera", CONFIG_GCODE_ZOOM_REVERT)
         self._apply_path_alpha_uniform()
         self._viewer_meshes_active = False
 
@@ -969,7 +969,7 @@ class GCodeViewer(Widget):
 
         self._stop_theme = watch_theme(self._on_theme_changed)
 
-    def update_gcode_zoom_rvert(self, _section, _key, _value):
+    def update_gcode_zoom_revert(self, _section, _key, _value):
         self._gcode_zoom_revert = Config.getboolean("carvera", CONFIG_GCODE_ZOOM_REVERT, fallback=False)
 
     def _on_theme_changed(self, theme) -> None:
