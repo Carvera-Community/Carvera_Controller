@@ -21,9 +21,9 @@ jobs:
       # Merge as the GitHub App. A GITHUB_TOKEN merge does not start workflows on develop.
       - name: Get GitHub App token
         id: token
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.CASCADE_APP_ID }}
+          client-id: ${{ secrets.CASCADE_CLIENT_ID }}
           private-key: ${{ secrets.CASCADE_APP_PEM_FILE }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
@@ -31,7 +31,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Automatic Merge
-        uses: ActionsDesk/cascading-downstream-merge@v3.1.0
+        uses: ActionsDesk/cascading-downstream-merge@5d400443625273ec4571c96902f5763cc3fc9452 # v3.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           merge_token: ${{ steps.token.outputs.token }}
