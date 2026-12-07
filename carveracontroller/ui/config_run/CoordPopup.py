@@ -20,7 +20,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.modalview import ModalView
 
 from carveracontroller.CNC import CNC
-from carveracontroller.config_store import config_write_one
+from carveracontroller.config_store import config_write_many, config_write_one
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
 from carveracontroller.ui.popups.set_position import (
@@ -94,10 +94,16 @@ def load_zprobe_settings(config=Config):
 def save_zprobe_settings(origin, x_offset, y_offset, config=Config):
     if not config.has_section("carvera"):
         return False
-    config.set("carvera", "zprobe_origin", str(origin))
-    config.set("carvera", "zprobe_x_offset", str(x_offset))
-    config.set("carvera", "zprobe_y_offset", str(y_offset))
-    return config.write()
+    return config_write_many(
+        {
+            "carvera": {
+                "zprobe_origin": str(origin),
+                "zprobe_x_offset": str(x_offset),
+                "zprobe_y_offset": str(y_offset),
+            }
+        },
+        config=config,
+    )
 
 
 def feature_switch_card_height(padding, *row_heights):
