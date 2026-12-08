@@ -11,7 +11,7 @@ The Community developed version of the Carvera Controller has a number of benefi
 * Support for setting/changing to **custom tool numbers** beyond 1-6
 * Keyboard button based **jog movement** controls
 * **No dial-home** back to Makera
-* **Single portable binary** for Windows and Linux
+* **Single portable binary** for Windows and Linux, plus an **MSI installer** for Windows
 * **Laser Safety** prompt to **remind** operators to put on **safety glasses**
 * **Multiple developers** with their own **Carvera** machines _"drinking their own [software] champagne"_ daily and working to improve the machine's capabilities.
 * Various **Quality-of-life** improvements:
@@ -150,10 +150,11 @@ poetry run ruff format carveracontroller tests scripts
 The application is packaged using PyInstaller (except for iOS). This tool converts Python applications into a standalone executable, so it can be run on systems without requiring management of a installed Python interpreter or dependent libraries. An build helper script is configured with Poetry and can be run with:
 
 ```bash
-poetry run python scripts/build.py --os os --version version [--no-appimage]
+poetry run python scripts/build.py --os os --version version [--no-appimage] [--msi]
 ```
 
 The options for `os` are windows, macos, linux, pypi, ios or android. If selecting `linux`, an appimage is built by default unless --no-appimage is specified.
+For Windows, `--msi` also builds the MSI installer alongside the portable exe. This needs the .NET SDK and WiX Toolset; see [docs/windows-installer.md](docs/windows-installer.md).
 For iOS, the project will be open in XCode and needs to be built from there to simplify the signing process.
 
 The value of `version` should be in the format of X.Y.Z e.g., 1.2.3 or v1.2.3.
