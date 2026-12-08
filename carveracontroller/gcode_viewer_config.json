@@ -1,6 +1,22 @@
 [
     {
         "type": "bool",
+        "title": "Automatically display stock when available",
+        "desc": "Show the stock model in the 3D viewer when stock dimensions are parsed from the G-code header. You can still toggle stock from the viewer toolbar.",
+        "section": "carvera",
+        "key": "gcode_auto_show_stock",
+        "default": "true"
+    },
+    {
+        "type": "bool",
+        "title": "Simulate cut when stock is displayed automatically",
+        "desc": "When a loaded file shows stock from its G-code header, also turn on Simulate cut. Applies only if Automatically display stock when available is enabled and cut simulation is available. Uses the stock defaults for that file, including Update during playback.",
+        "section": "carvera",
+        "key": "gcode_auto_simulate_cut",
+        "default": "false"
+    },
+    {
+        "type": "bool",
         "title": "Enable Syntax Highlighting",
         "desc": "Colorize G-code tokens in the file viewer. Disable on low-end machines for better scroll performance.",
         "section": "carvera",
@@ -110,5 +126,13 @@
         "section": "carvera",
         "key": "gcode_color_math_keyword",
         "default": "215,186,125,255"
+    },
+    {
+        "type": "colorpicker",
+        "title": "Shell Commands",
+        "desc": "Color for Shell command names in the MDI history and IntelliSense popups (ls, cat, $J, etc.).",
+        "section": "carvera",
+        "key": "gcode_color_shell_command",
+        "default": "47,117,181,255"
     }
 ]

@@ -23,6 +23,7 @@ from kivy.uix.spinner import Spinner
 
 from carveracontroller.CNC import CNC
 from carveracontroller.Controller import Controller
+from carveracontroller.documentation import resolve_documentation_url
 from carveracontroller.translation import tr
 
 from . import gamepad as gamepad_module
@@ -244,7 +245,7 @@ if WHB04_SUPPORTED:
             # closely as possible. We choose some reasonably high speed here,
             # the machine will limit itself to the maximum speed it can handle.
             if self._controller.jog_mode == self._controller.JOG_MODE_CONTINUOUS:
-                if not self._controller.continuous_jog_active:
+                if self._is_jogging_enabled() and not self._controller.continuousJogBusy():
                     if feed > 0 and self._controller.jog_speed < 10000:
                         if axis == "Z":
                             feed = min(800 * daemon.step_size_value, feed)
@@ -362,11 +363,14 @@ if WHB04_SUPPORTED:
                     self._update_ui_on_jog_stop()
 
         def _handle_permission_error(self, daemon: whb04.Daemon) -> None:
+            docs_url = resolve_documentation_url(
+                "https://carvera-community.gitbook.io/docs/controller/features/pendant-support#linux"
+            )
             message = (
                 "The WHB04 pendant was found but cannot be opened due to\n"
                 "insufficient permissions on the USB HID device.\n\n"
                 "See the documentation on how to fix these permissions on Linux:\n"
-                "https://carvera-community.gitbook.io/docs/controller/features/pendant-support#linux"
+                f"{docs_url}"
             )
             print(f"\nERROR: {message}\n", flush=True)
 
@@ -395,7 +399,6 @@ if WHB04_SUPPORTED:
 
 
 class GamepadPendant(Pendant):
-    DEFAULT_MAX_JOG_SPEED = 3000  # mm/min
     DEFAULT_Z_MAX_SPEED = 800  # mm/min cap for Z in continuous mode
     STEP_SIZES = [0.01, 0.1, 1.0, 10.0]  # step sizes in mm
     STEP_SIZE_SPEED_FRACTION = {  # speed fractions for continuous jog
@@ -418,11 +421,6 @@ class GamepadPendant(Pendant):
             pass
 
         self._step_index = 1  # Start at 0.1mm
-
-        try:
-            self._max_jog_speed = float(Config.get("carvera", "gamepad_max_jog_speed"))
-        except Exception:
-            self._max_jog_speed = self.DEFAULT_MAX_JOG_SPEED
 
         self._invert_x = Config.getboolean("carvera", "gamepad_invert_x", fallback=False)
         self._invert_y = Config.getboolean("carvera", "gamepad_invert_y", fallback=False)
@@ -457,12 +455,21 @@ class GamepadPendant(Pendant):
         if self._update_ui_on_button_press:
             self._update_ui_on_button_press("step_size_changed")
 
-    def _continuous_feed_for_axis(self, axis: str) -> float:
+    def _start_axis_continuous_jog(self, axis: str, direction: int) -> None:
+        """Start continuous jog using the UI jog speed scaled by the selected percentage."""
         frac = self.STEP_SIZE_SPEED_FRACTION[self.current_step_size]
-        cap = self._max_jog_speed
-        if axis == "Z":
-            cap = min(cap, self.DEFAULT_Z_MAX_SPEED)
-        return frac * cap
+        jog_speed = self._controller.jog_speed
+        feed = jog_speed * frac
+
+        if feed > 0 and jog_speed < 10000:
+            if axis == "Z":
+                feed = min(self.DEFAULT_Z_MAX_SPEED * frac, feed)
+            self._controller.startContinuousJog(f"{axis}{direction}", feed)
+        elif feed == 0 or jog_speed == 10000:
+            if axis == "Z":
+                self._controller.startContinuousJog(f"{axis}{direction}", self.DEFAULT_Z_MAX_SPEED * frac)
+            else:
+                self._controller.startContinuousJog(f"{axis}{direction}", None, f"S{frac}")
 
     # Callbacks
     def _handle_connect(self) -> None:
@@ -507,15 +514,13 @@ class GamepadPendant(Pendant):
         ):
             self._controller.stopContinuousJog()
 
-        if self._controller.continuous_jog_active:
+        if self._controller.continuousJogBusy():
             return
-
-        feed = self._continuous_feed_for_axis(axis)
 
         if self._controller.jog_mode != Controller.JOG_MODE_CONTINUOUS:
             self._controller.setJogMode(Controller.JOG_MODE_CONTINUOUS)
 
-        self._controller.startContinuousJog(f"{axis}{direction}", feed)
+        self._start_axis_continuous_jog(axis, direction)
         self._active_continuous_jog_action = action
 
     def _handle_jog_stop(self, action: str) -> None:

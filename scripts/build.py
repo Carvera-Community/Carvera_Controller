@@ -82,6 +82,18 @@ def build_pyinstaller_args(
         logger.info(f"Output file icon: {ROOT_ASSETS_PATH.joinpath('icon-src.png')}")
         build_args += ["--icon", f"{ROOT_ASSETS_PATH.joinpath('icon-src.png')}"]
 
+    logger.info("Collect libusb and pyusb backend")
+    build_args += [
+        "--collect-all",
+        "libusb_package",
+        "--hiddenimport",
+        "usb",
+        "--hiddenimport",
+        "usb.backend.libusb1",
+        "--hiddenimport",
+        "carveracontroller.addons.stock.simulator.native.lib._stock_carve",
+    ]
+
     logger.info(f"Add bundled package assets: {PACKAGE_PATH}")
     build_args += ["--add-data", f"{PACKAGE_PATH}:carveracontroller"]
 
@@ -595,6 +607,8 @@ def main():
 
     ######### Run PyInstaller for all os expcept those that don't use it #########
     if os_name not in ("ios", "pypi", "android"):
+        logger.info("Compiling native stock carve extension")
+        subprocess.run([sys.executable, str(BUILD_PATH / "build_native.py")], check=True)
         build_args = build_pyinstaller_args(
             os=os_name,
             output_filename=output_filename,
