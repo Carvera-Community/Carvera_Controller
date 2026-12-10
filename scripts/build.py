@@ -82,6 +82,7 @@ def build_pyinstaller_args(
     if os == "windows":
         logger.info("Build option: onefile")
         build_args += ["--onefile"]
+        build_args += ["--python-option", "X utf8"]
         logger.info(f"Output file icon: {ROOT_ASSETS_PATH.joinpath('icon-src.ico')}")
         build_args += ["--icon", f"{ROOT_ASSETS_PATH.joinpath('icon-src.ico')}"]
         logger.info(f"Add hidapi.dll binary: {ROOT_ASSETS_PATH.joinpath('hidapi/windows/hidapi.dll')}")
