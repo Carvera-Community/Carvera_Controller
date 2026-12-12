@@ -55,6 +55,12 @@ if is_ios() and os.environ.get("CARVERA_UI_IDIOM") == "phone":
     except (KeyError, ValueError) as e:
         print(f"iOS density setup skipped: {e}")
 
+# Match the Linux desktop's display scale (Wayland or X11). Must run before
+# Kivy is imported; the UI density override in Settings still wins.
+from .desktop_scale import apply_desktop_scale
+
+apply_desktop_scale()
+
 import csv
 import datetime
 import logging
