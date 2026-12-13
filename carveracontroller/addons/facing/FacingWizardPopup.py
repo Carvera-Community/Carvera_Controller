@@ -101,12 +101,13 @@ def _optional_float(widget, default: float) -> float:
 def _m6_collet_pairs():
     return [
         ("", None),
-        (tr._("3 mm"), 1),
-        (tr._('1/8" (3.175 mm)'), 2),
-        (tr._("4 mm"), 3),
-        (tr._("6 mm"), 4),
-        (tr._('1/4" (6.35 mm)'), 5),
-        (tr._("8 mm"), 6),
+        (tr._("2 mm"), 2.0),
+        (tr._("3 mm"), 3.0),
+        (tr._('1/8" (3.175 mm)'), 3.175),
+        (tr._("4 mm"), 4.0),
+        (tr._("6 mm"), 6.0),
+        (tr._('1/4" (6.35 mm)'), 6.35),
+        (tr._("8 mm"), 8.0),
     ]
 
 
@@ -635,7 +636,7 @@ class FacingWizardPopup(ModalView):
 
         parts = ["M6", "T%d" % t_int]
         if collet is not None:
-            parts.append("K%d" % collet)
+            parts.append("K%s" % ("%.3f" % collet).rstrip("0").rstrip("."))
 
         if has_setter_offsets:
             parts.append("C0")
