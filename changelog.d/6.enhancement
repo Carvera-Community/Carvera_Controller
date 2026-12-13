@@ -1,1 +1,1 @@
-Windows MSI installer, alongside the portable exe. It can install for all users or just you, adds Start Menu and Desktop shortcuts, and upgrades in place.
+Windows MSI installer, alongside the portable exe. It can install for all users or just you, adds Start Menu and Desktop shortcuts, and upgrades in place. RC and dev builds install as a separate "Carvera Controller Community (RC)" app next to the stable one, and the update check links MSI installs to the .msi.

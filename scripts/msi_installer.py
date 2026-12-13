@@ -51,6 +51,19 @@ def msi_version(package_version: str) -> str:
     return f"{major}.{minor}.{build}"
 
 
+def msi_channel(package_version: str) -> str:
+    """Which MSI product ``package_version`` builds as: ``"stable"`` or ``"rc"``.
+
+    Pre-releases (``2.3.0-RC2``) and dated dev builds (``2026.11.28``) build as the
+    separate RC product, so they install alongside a stable release instead of
+    replacing it. See the channel notes in carveracontroller.wxs.
+    """
+    base, _, suffix = package_version.partition("-")
+    if suffix or int(base.split(".")[0]) >= 2000:
+        return "rc"
+    return "stable"
+
+
 def write_license_rtf(license_path: Path, rtf_path: Path) -> Path:
     """Convert the plain-text ``LICENSE`` into the RTF the MSI licence dialog requires.
 
@@ -120,7 +133,8 @@ def build_msi(package_version: str) -> Path:
     license_rtf = write_license_rtf(ROOT_PATH / "LICENSE", ROOT_PATH / "build" / "License.rtf")
     output = ROOT_PATH / "dist" / f"carveracontroller-community-{package_version}-windows-x64.msi"
     product_version = msi_version(package_version)
-    logger.info(f"Building MSI {output.name} (MSI ProductVersion {product_version})")
+    channel = msi_channel(package_version)
+    logger.info(f"Building MSI {output.name} (MSI ProductVersion {product_version}, {channel} product)")
 
     # Paths are absolute because <Files Include> resolves relative paths against the .wxs
     # file's folder. -wx turns warnings into errors, so a harvest that finds no files
@@ -141,6 +155,8 @@ def build_msi(package_version: str) -> Path:
             "none",
             "-d",
             f"Version={product_version}",
+            "-d",
+            f"Channel={channel}",
             "-d",
             f"PayloadDir={payload_dir}",
             "-d",

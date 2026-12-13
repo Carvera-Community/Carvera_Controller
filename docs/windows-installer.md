@@ -28,9 +28,9 @@ Windows Installer itself.
 
 Key ideas:
 
-- **UpgradeCode** (`76618db6-ebdf-41e2-a41f-905c8877389a`) is the permanent identity
-  of the product. **Never change it.** A new version uses it to find and replace the
-  installed one. A different UpgradeCode would install a second, unrelated copy.
+- **UpgradeCode** is the permanent identity of a product. **Never change it.** A new
+  version uses it to find and replace the installed one. A different UpgradeCode installs
+  a second, separate app, which is how the stable and RC products below are kept apart.
   ProductCode and PackageCode are generated fresh for every build.
 - **Components** are the smallest units Windows Installer tracks, with one file each
   here. Each has a GUID and a **KeyPath**, which is what Windows checks to decide "is this
@@ -59,6 +59,39 @@ most 65535, and a fourth field is ignored when versions are compared.
 | `2026.11.28` (dev build) | `26.11.28` | `2026.11.28` |
 
 The app's own window title always shows the full version (`v2.3.0-RC2`).
+
+## Stable and RC products
+
+Windows Installer has no "beta channel". Instead, one `.wxs` builds two products, picked
+by `msi_channel()` from the version (VS Code and VS Code Insiders work the same way):
+
+| Version | Product | UpgradeCode |
+|---|---|---|
+| `2.3.0` | Carvera Controller Community | `76618db6-ebdf-41e2-a41f-905c8877389a` |
+| `2.3.0-RC2`, `2026.11.28` (dev) | Carvera Controller Community (RC) | `7a6aa9c9-0748-43d5-ab49-b74cefbd28f7` |
+
+Each product has its own name, install folder, Start Menu and Desktop shortcuts,
+Settings > Apps entry and registry key, so both can be installed side by side, and each
+MSI only upgrades its own product. RC2 replaces RC1 even though both are MSI version
+`2.3.0`, because `AllowDowngrades` leaves no upper version bound.
+
+As with every desktop build (portable exe, AppImage, macOS), both apps share the same
+settings: `~/.kivy` and the app's user-data folder.
+
+## In-app update check
+
+The Controller's update window links to the release file for the running platform. The
+app detects an MSI install from how PyInstaller runs it: the portable exe is a onefile
+build that unpacks to a temp folder, while the MSI installs the onedir build, whose
+`_internal` folder sits next to the exe (`is_msi_install()` in
+`carveracontroller/updater/platform.py`). MSI installs get the `.msi` link instead of
+the `.exe`.
+
+Which release is offered follows the existing "Include pre-releases" setting, which
+turns on by itself when running a pre-release. The RC app therefore offers newer RCs and
+newer stable releases. The stable app offers stable releases unless the setting is on.
+The downloaded MSI installs into its own product: a stable MSI run from the RC app
+installs the stable app alongside, after which the RC app can be removed.
 
 ## Install scope: all users or just you
 

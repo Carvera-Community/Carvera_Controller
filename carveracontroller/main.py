@@ -3801,6 +3801,7 @@ class Makera(RelativeLayout):
         current_firmware = self.fw_version
         cache_dir = self._update_cache_dir()
         platform_key = detect_platform(kivy_platform=kivy_platform)
+        logger.info("Checking for updates (platform %s)", platform_key)
         threading.Thread(
             target=self._check_for_updates_worker,
             args=(current_controller, current_firmware, include_prereleases, cache_dir, platform_key, force),

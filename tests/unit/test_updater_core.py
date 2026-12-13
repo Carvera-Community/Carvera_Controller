@@ -20,6 +20,7 @@ from carveracontroller.updater.platform import (
     PLATFORM_MACOS_APPLE,
     PLATFORM_MACOS_INTEL,
     PLATFORM_WINDOWS,
+    PLATFORM_WINDOWS_MSI,
     detect_platform,
     firmware_one_click_ready,
     select_controller_asset,
@@ -163,7 +164,8 @@ def test_format_release_notes_keeps_underscores_in_urls_and_names():
 
 
 def test_detect_platform_keys():
-    assert detect_platform(sys_platform="win32", machine="AMD64") == PLATFORM_WINDOWS
+    assert detect_platform(sys_platform="win32", machine="AMD64", msi=False) == PLATFORM_WINDOWS
+    assert detect_platform(sys_platform="win32", machine="AMD64", msi=True) == PLATFORM_WINDOWS_MSI
     assert detect_platform(sys_platform="darwin", machine="arm64") == PLATFORM_MACOS_APPLE
     assert detect_platform(sys_platform="darwin", machine="x86_64") == PLATFORM_MACOS_INTEL
     assert detect_platform(sys_platform="linux", machine="x86_64") == PLATFORM_LINUX_X64
@@ -177,6 +179,7 @@ def test_select_controller_asset_is_unambiguous():
         "v2.2.0",
         assets=[
             _asset("CarveraController-2.2.0-windows-x64.exe"),
+            _asset("CarveraController-2.2.0-windows-x64.msi"),
             _asset("CarveraController-2.2.0-Intel.dmg"),
             _asset("CarveraController-2.2.0-AppleSilicon.dmg"),
             _asset("CarveraController-2.2.0-x86_64.AppImage"),
@@ -186,6 +189,7 @@ def test_select_controller_asset_is_unambiguous():
         ],
     )
     assert select_controller_asset(release, PLATFORM_WINDOWS).name.endswith("-windows-x64.exe")
+    assert select_controller_asset(release, PLATFORM_WINDOWS_MSI).name.endswith("-windows-x64.msi")
     assert select_controller_asset(release, PLATFORM_MACOS_INTEL).name.lower().endswith("-intel.dmg")
     assert select_controller_asset(release, PLATFORM_MACOS_APPLE).name.lower().endswith("-applesilicon.dmg")
     assert select_controller_asset(release, PLATFORM_LINUX_X64).name.lower().endswith("-x86_64.appimage")
