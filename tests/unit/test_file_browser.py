@@ -6,7 +6,7 @@ import os
 import threading
 from queue import Queue
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from carveracontroller.Controller import LOAD_DIR
 from carveracontroller.main import Makera, transfer_confirm_message
@@ -1418,3 +1418,19 @@ def test_action_state_ios_device_uses_browse():
     assert state.show_places is False
     assert state.show_multi_toggle is False
     assert state.show_rename is False
+
+
+def test_file_browser_unbinds_app_state_when_dismissed():
+    """A closed file browser must not rebuild its footer on every jog state flip."""
+    calls = []
+    fake_app = SimpleNamespace(unbind=lambda **kw: calls.append(sorted(kw)))
+    stub = SimpleNamespace(
+        _bound_app=True,
+        _on_job_changed=lambda *a: None,
+        _on_app_state=lambda *a: None,
+    )
+    with patch("carveracontroller.ui.file_browser.FileBrowserPopup.App.get_running_app", return_value=fake_app):
+        FileBrowserPopup._unbind_app(stub)
+        FileBrowserPopup._unbind_app(stub)  # idempotent
+    assert stub._bound_app is False
+    assert calls == [["selected_local_filename", "selected_remote_filename", "state"]]
