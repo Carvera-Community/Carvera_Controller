@@ -50,7 +50,7 @@ Key ideas:
 
 MSI versions are `major.minor.build`. Major and minor are at most 255, build is at
 most 65535, and a fourth field is ignored when versions are compared.
-`msi_version()` in `scripts/build.py` maps project versions:
+`msi_version()` in `scripts/msi_installer.py` maps project versions:
 
 | Project version | MSI ProductVersion | exe FileVersion |
 |---|---|---|

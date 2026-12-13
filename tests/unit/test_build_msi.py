@@ -1,18 +1,15 @@
-"""MSI helpers in scripts/build.py: version mapping and licence RTF."""
+"""MSI helpers in scripts/msi_installer.py: version mapping and licence RTF."""
 
 import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
 
-_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
-# build.py imports update_translations as a sibling module.
-sys.path.insert(0, str(_SCRIPTS))
-_spec = importlib.util.spec_from_file_location("build", _SCRIPTS / "build.py")
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "msi_installer.py"
+_spec = importlib.util.spec_from_file_location("msi_installer", _SCRIPT)
 assert _spec is not None and _spec.loader is not None
-build = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(build)
+msi_installer = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(msi_installer)
 
 
 @pytest.mark.parametrize(
@@ -28,20 +25,20 @@ _spec.loader.exec_module(build)
     ],
 )
 def test_msi_version(package_version, expected):
-    assert build.msi_version(package_version) == expected
+    assert msi_installer.msi_version(package_version) == expected
 
 
 @pytest.mark.parametrize("package_version", ["1.256.0", "1.2.65536"])
 def test_msi_version_rejects_out_of_range(package_version):
     with pytest.raises(ValueError, match="MSI version"):
-        build.msi_version(package_version)
+        msi_installer.msi_version(package_version)
 
 
 def test_write_license_rtf_escapes_rtf_control_characters(tmp_path):
     license_path = tmp_path / "LICENSE"
     license_path.write_text("Line {one}\nback\\slash\n\nend\n", encoding="utf-8")
 
-    rtf = build.write_license_rtf(license_path, tmp_path / "out" / "License.rtf").read_text(encoding="ascii")
+    rtf = msi_installer.write_license_rtf(license_path, tmp_path / "out" / "License.rtf").read_text(encoding="ascii")
 
     assert rtf.startswith("{\\rtf1")
     assert rtf.rstrip().endswith("}")
