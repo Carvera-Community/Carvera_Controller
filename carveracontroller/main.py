@@ -1,4 +1,3 @@
-import os
 import struct
 
 import quicklz
@@ -15,45 +14,11 @@ MACHINE_CONFIG_FILES = {
 MAX_CONFIG_DOWNLOAD_ATTEMPTS = 3
 
 
-def is_android():
-    return "ANDROID_ARGUMENT" in os.environ or "ANDROID_PRIVATE" in os.environ or "ANDROID_APP_PATH" in os.environ
+# Pick the UI density for this platform. Must run before Kivy is imported;
+# the UI density override in Settings still wins.
+from .dpi_detection import apply_density, is_android, is_ios
 
-
-def is_ios():
-    return os.environ.get("KIVY_BUILD") == "ios"
-
-
-if is_android():
-    try:
-        from jnius import autoclass
-
-        DisplayMetrics = autoclass("android.util.DisplayMetrics")
-        WindowManager = autoclass("android.view.WindowManager")
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-
-        activity = PythonActivity.mActivity
-        metrics = DisplayMetrics()
-        activity.getWindowManager().getDefaultDisplay().getMetrics(metrics)
-        screen_width_density = int(metrics.widthPixels * 10 / 1000) / 10
-        screen_height_density = int(metrics.heightPixels * 10 / 550) / 10
-
-        os.environ["KIVY_METRICS_DENSITY"] = str(min(screen_width_density, screen_height_density))
-
-    except ImportError:
-        print("Pyjnius Import Fail.")
-
-if is_ios() and os.environ.get("CARVERA_UI_IDIOM") == "phone":
-    # Screen dimensions are exported by main.m (UIScreen access from pyobjus
-    # is unreliable). iPad keeps default density; only iPhone is rescaled.
-    try:
-        w_px = int(os.environ["CARVERA_SCREEN_PX_W"])
-        h_px = int(os.environ["CARVERA_SCREEN_PX_H"])
-        screen_width_density = int(w_px * 10 / 1000) / 10
-        screen_height_density = int(h_px * 10 / 550) / 10
-
-        os.environ["KIVY_METRICS_DENSITY"] = str(min(screen_width_density, screen_height_density))
-    except (KeyError, ValueError) as e:
-        print(f"iOS density setup skipped: {e}")
+apply_density()
 
 import csv
 import datetime
@@ -187,6 +152,7 @@ from carveracontroller.documentation import resolve_documentation_url
 from carveracontroller.serial_listeners import dispatch_serial_line
 from carveracontroller.timelapse import format_timelapse_status, timelapse_is_recording
 from carveracontroller.ui.config_run import CoordPopup
+from carveracontroller.ui.config_run.CoordPopup import load_zprobe_settings, save_zprobe_settings
 from carveracontroller.ui.file_browser import FileBrowserPopup
 from carveracontroller.ui.file_browser.sources import (
     LOCATION_DEVICE,
@@ -1206,9 +1172,19 @@ class ZProbePopup(ModalView):
         """Handle OK button press with validation."""
         is_valid, error_message = self.validate_inputs()
         if is_valid:
-            self.coord_popup.set_config("zprobe", "origin", 1 if self.ids.cbx_origin1.active else 2)
-            self.coord_popup.set_config("zprobe", "x_offset", float(self.ids.txt_x_offset.text))
-            self.coord_popup.set_config("zprobe", "y_offset", float(self.ids.txt_y_offset.text))
+            origin = 1 if self.ids.cbx_origin1.active else 2
+            x_offset = float(self.ids.txt_x_offset.text)
+            y_offset = float(self.ids.txt_y_offset.text)
+            if not save_zprobe_settings(origin, x_offset, y_offset):
+                app = App.get_running_app()
+                app.root.show_message_popup(
+                    tr._("Unable to save Auto Z Probe settings. Check configuration file permissions and try again."),
+                    False,
+                )
+                return
+            self.coord_popup.set_config("zprobe", "origin", origin)
+            self.coord_popup.set_config("zprobe", "x_offset", x_offset)
+            self.coord_popup.set_config("zprobe", "y_offset", y_offset)
             self.coord_popup.load_zprobe_label()
             self.dismiss()
         else:
@@ -2839,6 +2815,8 @@ class Makera(RelativeLayout):
 
     alarm_triggered = False
     tool_triggered = False
+    _playback_event_active = False
+    _playback_link_lost = False
 
     used_tools = ListProperty()
     upcoming_tool = 0
@@ -2962,7 +2940,7 @@ class Makera(RelativeLayout):
         self.coord_config = {
             "origin": {"anchor": 1, "x_offset": 0.0, "y_offset": 0.0},
             "margin": {"active": False},
-            "zprobe": {"active": False, "origin": 2, "x_offset": 5.0, "y_offset": 5.0},
+            "zprobe": {"active": False, **load_zprobe_settings()},
             "leveling": {
                 "active": False,
                 "x_points": 5,
@@ -3328,6 +3306,13 @@ class Makera(RelativeLayout):
 
         # Set default controller config values
         for setting in controller_config_definition:
+            # Some settings (e.g. shell-based playback event commands) only make sense on
+            # certain platforms - the OS sandbox on iOS/Android blocks spawning
+            # processes, so hide those entries there rather than offer a control
+            # that silently does nothing.
+            platforms = setting.pop("platforms", None)
+            if platforms is not None and kivy_platform not in platforms:
+                continue
             if "default" in setting:
                 Config.setdefault(setting["section"], setting["key"], setting["default"])
                 setting.pop("default", None)
@@ -3889,6 +3874,117 @@ class Makera(RelativeLayout):
         self.config_popup.btn_apply.disabled = True
         self.message_popup.lb_content.text = tr._("Language setting applied, restart Controller app to take effect !")
         self.message_popup.open()
+
+    # -----------------------------------------------------------------------
+    def _update_playback_event(self, machine_not_playing):
+        """Detect playback start/end transitions and fire the configured
+        playback event commands.
+
+        A lost link is not treated as the end of playback, since the machine
+        may still be cutting. The decision is deferred until we reconnect and
+        can see whether the machine is still playing, so auto-reconnect does
+        not produce a spurious end followed by a second start.
+        """
+        state = CNC.vars["state"]
+        if state == NOT_CONNECTED:
+            if self._playback_event_active:
+                self._playback_link_lost = True
+            return
+        if state == CONNECTED and self._playback_link_lost:
+            # Just reconnected - wait for a real status report before deciding
+            return
+
+        if not machine_not_playing:
+            if not self._playback_event_active:
+                self._playback_event_active = True
+                self._playback_link_lost = False
+                CNC.vars["abort_requested"] = False
+                self._run_playback_event_command("start")
+            return
+
+        if not self._playback_event_active:
+            return
+
+        if CNC.vars["abort_requested"] or state == "Alarm":
+            outcome = "failed_or_cancelled"
+        elif self._playback_link_lost and 0 < CNC.vars["playedlines"] < self.selected_file_line_count:
+            # Playback ended while we were disconnected. Community firmware keeps
+            # reporting the last played line until the next playback starts, so
+            # stopping short of the end of the file means it did not complete.
+            outcome = "failed_or_cancelled"
+        else:
+            outcome = "success"
+        self._playback_event_active = False
+        self._playback_link_lost = False
+        CNC.vars["abort_requested"] = False
+        self._run_playback_event_command("end", outcome)
+
+    # -----------------------------------------------------------------------
+    def _run_playback_event_command(self, event, outcome=None):
+        """Run the user-configured shell command for a playback lifecycle event.
+
+        event: "start" or "end"
+        outcome: for "end" events, one of "success" or "failed_or_cancelled"
+
+        The command is read from the "Controller" settings and only runs if
+        playback event commands are enabled there. It is executed asynchronously
+        in a background thread so it never blocks the UI or status polling.
+
+        Desktop only: iOS/Android sandbox app processes and block spawning
+        arbitrary subprocesses, so this is a no-op there even if a synced
+        config file has it enabled.
+        """
+        if kivy_platform in ("ios", "android"):
+            return
+
+        try:
+            if not Config.getboolean("carvera", "enable_playback_event_commands", fallback=False):
+                return
+            if event == "start":
+                command = Config.get("carvera", "playback_start_command", fallback="").strip()
+            elif outcome == "success":
+                command = Config.get("carvera", "playback_success_command", fallback="").strip()
+            else:
+                command = Config.get("carvera", "playback_fail_or_cancel_command", fallback="").strip()
+        except Exception:
+            logger.exception("Failed to read playback event command configuration")
+            return
+
+        if not command:
+            return
+
+        app = App.get_running_app()
+        filename = ""
+        if app is not None:
+            filename = app.selected_remote_filename or app.selected_local_filename or ""
+
+        env = os.environ.copy()
+        env["CARVERA_PLAYBACK_EVENT"] = event
+        env["CARVERA_PLAYBACK_OUTCOME"] = outcome or ""
+        env["CARVERA_PLAYBACK_FILE"] = filename
+
+        def _run(command=command, env=env, event=event, outcome=outcome):
+            try:
+                result = subprocess.run(
+                    command,
+                    shell=True,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                )
+                if result.returncode != 0:
+                    logger.warning(
+                        "Playback event command exited with code %s (event=%s, outcome=%s): %s",
+                        result.returncode,
+                        event,
+                        outcome,
+                        result.stderr.strip(),
+                    )
+            except Exception:
+                logger.exception("Playback event command failed (event=%s, outcome=%s)", event, outcome)
+
+        threading.Thread(target=_run, daemon=True, name=f"playback-event-{event}").start()
 
     # -----------------------------------------------------------------------
     def play(self, file_name, start_line):
@@ -8285,6 +8381,8 @@ class Makera(RelativeLayout):
                 machine_not_playing = CNC.vars["is_playing"] == 0
             else:
                 machine_not_playing = CNC.vars["playedlines"] <= 0
+
+            self._update_playback_event(machine_not_playing)
 
             # update progress bar and set selected
             if machine_not_playing:
