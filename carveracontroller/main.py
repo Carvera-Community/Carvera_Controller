@@ -1,4 +1,3 @@
-import os
 import struct
 
 import quicklz
@@ -15,45 +14,11 @@ MACHINE_CONFIG_FILES = {
 MAX_CONFIG_DOWNLOAD_ATTEMPTS = 3
 
 
-def is_android():
-    return "ANDROID_ARGUMENT" in os.environ or "ANDROID_PRIVATE" in os.environ or "ANDROID_APP_PATH" in os.environ
+# Pick the UI density for this platform. Must run before Kivy is imported;
+# the UI density override in Settings still wins.
+from .dpi_detection import apply_density, is_android, is_ios
 
-
-def is_ios():
-    return os.environ.get("KIVY_BUILD") == "ios"
-
-
-if is_android():
-    try:
-        from jnius import autoclass
-
-        DisplayMetrics = autoclass("android.util.DisplayMetrics")
-        WindowManager = autoclass("android.view.WindowManager")
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-
-        activity = PythonActivity.mActivity
-        metrics = DisplayMetrics()
-        activity.getWindowManager().getDefaultDisplay().getMetrics(metrics)
-        screen_width_density = int(metrics.widthPixels * 10 / 1000) / 10
-        screen_height_density = int(metrics.heightPixels * 10 / 550) / 10
-
-        os.environ["KIVY_METRICS_DENSITY"] = str(min(screen_width_density, screen_height_density))
-
-    except ImportError:
-        print("Pyjnius Import Fail.")
-
-if is_ios() and os.environ.get("CARVERA_UI_IDIOM") == "phone":
-    # Screen dimensions are exported by main.m (UIScreen access from pyobjus
-    # is unreliable). iPad keeps default density; only iPhone is rescaled.
-    try:
-        w_px = int(os.environ["CARVERA_SCREEN_PX_W"])
-        h_px = int(os.environ["CARVERA_SCREEN_PX_H"])
-        screen_width_density = int(w_px * 10 / 1000) / 10
-        screen_height_density = int(h_px * 10 / 550) / 10
-
-        os.environ["KIVY_METRICS_DENSITY"] = str(min(screen_width_density, screen_height_density))
-    except (KeyError, ValueError) as e:
-        print(f"iOS density setup skipped: {e}")
+apply_density()
 
 import csv
 import datetime
