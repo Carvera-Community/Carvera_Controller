@@ -6,42 +6,19 @@
   (Note: XML comments may not contain two hyphens in a row, so CLI flags are
   not spelled out here.)
     wix build carveracontroller.wxs -arch x64 -acceptEula wix7 -ext WixToolset.UI.wixext
-        -d Version=<MSI version> -d Channel=<stable or rc>
-        -d PayloadDir=<dist\carveracontroller> -d IconFile=<icon.ico>
-        -d LicenseRtf=<License.rtf> -o <out.msi>
+        -d Version=<MSI version> -d PayloadDir=<dist\carveracontroller>
+        -d IconFile=<icon.ico> -d LicenseRtf=<License.rtf> -o <out.msi>
 
   An MSI is a database of tables (File, Directory, Component, ...). This file
   describes the end state we want; `wix build` turns it into those tables and
   Windows Installer (msiexec) works out how to get there, including uninstall,
   repair and rollback.
 -->
-<!--
-  Two products are built from this file, picked by the Channel variable:
-  stable releases, and RC (pre-release and dated dev builds). Each has its own
-  UpgradeCode, name, install folder, shortcuts and registry key, so Windows
-  treats them as separate apps that can be installed side by side and that
-  each upgrade only themselves. build.py picks the channel from the version.
--->
-<?ifndef Channel ?>
-<?error Channel must be defined as stable or rc ?>
-<?endif ?>
-<?if $(var.Channel) = "rc" ?>
-<?define ProductName = "Carvera Controller Community (RC)" ?>
-<?define UpgradeCode = "7a6aa9c9-0748-43d5-ab49-b74cefbd28f7" ?>
-<?elseif $(var.Channel) = "stable" ?>
-<?define ProductName = "Carvera Controller Community" ?>
-<?define UpgradeCode = "76618db6-ebdf-41e2-a41f-905c8877389a" ?>
-<?else ?>
-<?error Channel must be stable or rc ?>
-<?endif ?>
-<?define RegKey = "Software\Carvera-Community\$(var.ProductName)" ?>
-
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
 
   <!--
-    UpgradeCode: the permanent identity of this product family. NEVER change
-    either channel's value.
+    UpgradeCode: the permanent identity of this product family. NEVER change it.
     A new version finds and replaces an installed one by this GUID; a different
     GUID would make Windows treat it as an unrelated product installed alongside.
 
@@ -57,10 +34,10 @@
     choose. Caveat: an upgrade only finds an earlier install of the SAME scope.
   -->
   <Package
-      Name="$(var.ProductName)"
+      Name="Carvera Controller Community"
       Manufacturer="Carvera-Community"
       Version="$(var.Version)"
-      UpgradeCode="$(var.UpgradeCode)"
+      UpgradeCode="76618db6-ebdf-41e2-a41f-905c8877389a"
       Scope="perUserOrMachine">
 
     <!--
@@ -106,7 +83,7 @@
       folder inside it; WixUI_Advanced requires exactly that Id.
     -->
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="APPLICATIONFOLDER" Name="$(var.ProductName)" />
+      <Directory Id="APPLICATIONFOLDER" Name="Carvera Controller Community" />
     </StandardDirectory>
 
     <!-- Standard Windows folders for shortcuts (resolved per-machine or per-user at install time). -->
@@ -123,7 +100,7 @@
       Component per file, with a GUID derived from its install path so the
       GUID stays stable between builds (important for upgrades and repair).
     -->
-    <Feature Id="Main" Title="$(var.ProductName)" AllowAbsent="no">
+    <Feature Id="Main" Title="Carvera Controller Community" AllowAbsent="no">
       <Files Directory="APPLICATIONFOLDER" Include="$(var.PayloadDir)\**" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="InstallScopeMarker" />
@@ -146,14 +123,14 @@
     <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">
       <Shortcut
           Id="StartMenuShortcutLnk"
-          Name="$(var.ProductName)"
+          Name="Carvera Controller Community"
           Description="Controller for the Carvera CNC"
           Target="[APPLICATIONFOLDER]carveracontroller.exe"
           WorkingDirectory="APPLICATIONFOLDER"
           Icon="AppIcon.ico" />
       <RegistryValue
           Root="HKCU"
-          Key="$(var.RegKey)"
+          Key="Software\Carvera-Community\Carvera Controller Community"
           Name="StartMenuShortcut"
           Type="integer"
           Value="1"
@@ -168,7 +145,7 @@
     <Component Id="InstallScopeMarker" Directory="APPLICATIONFOLDER">
       <RegistryValue
           Root="HKMU"
-          Key="$(var.RegKey)"
+          Key="Software\Carvera-Community\Carvera Controller Community"
           Name="InstallScope"
           Type="string"
           Value="installed"
@@ -178,14 +155,14 @@
     <Component Id="DesktopShortcut" Directory="DesktopFolder">
       <Shortcut
           Id="DesktopShortcutLnk"
-          Name="$(var.ProductName)"
+          Name="Carvera Controller Community"
           Description="Controller for the Carvera CNC"
           Target="[APPLICATIONFOLDER]carveracontroller.exe"
           WorkingDirectory="APPLICATIONFOLDER"
           Icon="AppIcon.ico" />
       <RegistryValue
           Root="HKCU"
-          Key="$(var.RegKey)"
+          Key="Software\Carvera-Community\Carvera Controller Community"
           Name="DesktopShortcut"
           Type="integer"
           Value="1"
@@ -203,7 +180,7 @@
       WixUILicenseRtf: the licence text (RTF only), generated from LICENSE by
       build.py.
     -->
-    <Property Id="ApplicationFolderName" Value="$(var.ProductName)" />
+    <Property Id="ApplicationFolderName" Value="Carvera Controller Community" />
     <Property Id="WixAppFolder" Value="WixPerMachineFolder" />
 
     <!--
@@ -222,17 +199,14 @@
         just you          | just you (upgrade)        | blocked (remove it first)
 
       Detection reads the InstallScope marker written by InstallScopeMarker.
-      The marker key includes the product name, so the guard only compares
-      installs of the same channel: stable for all users next to RC just for
-      you is fine.
     -->
     <Property Id="CARVERA_MACHINE_INSTALL">
       <RegistrySearch Id="FindMachineInstall" Root="HKLM" Bitness="always64" Type="raw"
-          Key="$(var.RegKey)" Name="InstallScope" />
+          Key="Software\Carvera-Community\Carvera Controller Community" Name="InstallScope" />
     </Property>
     <Property Id="CARVERA_USER_INSTALL">
       <RegistrySearch Id="FindUserInstall" Root="HKCU" Bitness="always64" Type="raw"
-          Key="$(var.RegKey)" Name="InstallScope" />
+          Key="Software\Carvera-Community\Carvera Controller Community" Name="InstallScope" />
     </Property>
 
     <!--
@@ -275,9 +249,9 @@
       sequence ALLUSERS is set only for an all-users install.
     -->
     <CustomAction Id="BlockUserInstallOverMachine"
-        Error="$(var.ProductName) is already installed for all users of this computer. Run this installer again and choose &quot;Install for all users&quot; to upgrade it." />
+        Error="Carvera Controller Community is already installed for all users of this computer. Run this installer again and choose &quot;Install for all users&quot; to upgrade it." />
     <CustomAction Id="BlockMachineInstallOverUser"
-        Error="$(var.ProductName) is installed just for you. To install it for all users, first remove it in Settings &gt; Apps, then run this installer again. Your settings are kept." />
+        Error="Carvera Controller Community is installed just for you. To install it for all users, first remove it in Settings &gt; Apps, then run this installer again. Your settings are kept." />
     <InstallExecuteSequence>
       <Custom Action="BlockUserInstallOverMachine" After="AppSearch"
           Condition="NOT Installed AND NOT ALLUSERS AND CARVERA_MACHINE_INSTALL" />

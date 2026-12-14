@@ -1,4 +1,4 @@
-"""MSI version and channel mapping in scripts/msi_installer.py."""
+"""MSI version mapping in scripts/msi_installer.py."""
 
 import importlib.util
 from pathlib import Path
@@ -26,15 +26,3 @@ def test_msi_version(package_version, expected):
 def test_msi_version_rejects_out_of_range():
     with pytest.raises(ValueError, match="MSI version"):
         msi_installer.msi_version("1.256.0")
-
-
-@pytest.mark.parametrize(
-    ("package_version", "expected"),
-    [
-        ("2.3.0", "stable"),
-        ("2.3.0-RC2", "rc"),
-        ("2026.11.28", "rc"),  # dated dev builds install as the RC product
-    ],
-)
-def test_msi_channel(package_version, expected):
-    assert msi_installer.msi_channel(package_version) == expected
