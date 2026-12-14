@@ -1,6 +1,3 @@
-[unreleased]
-- Change: The facing wizard passes the collet to M6 as K instead of S to be in sync with the recent firmware changes
-
 [2.3.0-RC2]
 - Change: Gamepad continuous jog speed percentage now scales the selected Jog Speed (same as WHB04), instead of a separate gamepad max-speed setting
 - Fixed: Gamepad hotplug would not detect a reconnected controller
