@@ -1,7 +1,21 @@
-[unreleased]
+[2.3.0]
+- Fixed: The bed visualization Z offset did not account for the TLO. Existing beds' Z values must be adjusted by subtracting the TLO of the reference tool/probe.
+- Fixed: Add support for reading the Auto Ext status from a 10-value |S: status report from the Z1.
+- Fixed: A+ and A- jog button tooltips showed the A axis rotating in the opposite direction
+- Fixed: Prevent the app from crashing if it wasn't able to write into the gcode thumbnails cache
+
+[2.3.0-RC2]
+- Change: Gamepad continuous jog speed percentage now scales the selected Jog Speed (same as WHB04), instead of a separate gamepad max-speed setting
+- Fixed: Gamepad hotplug would not detect a reconnected controller
 - Fixed: Android builds were incorrectly detecting the default language
-- Enhancement: Every file playback will start by going the configured clearance_z
-- Enhancement: Add machine file editor
+- Fixed: File playback will start by going the configured clearance_z. Previously if the spindle was within the bounds of the gcode file margins, moving to clearance_z was not performed
+- Fixed: File picker for Config Backups on Windows didn't have a drive selector
+- Fixed: Colors of the rows in the MDI were sometimes not matching their content
+- Fixed: Multi-line inputs were sent as a single frame instead of multiple ones
+- Fixed: Small files could enter a race condition on the upload and decompression progress bar
+- Fixed: Keyboard shortcuts were not handling numeric pad keys (and possibly other special cases) properly
+- Fixed: Use the right ID for bullnose endmills in the Fusion 360 parser
+- Fixed: Getting started tutorial would crash on iOS during the file browser section. Those steps are now adjusted with iOS specific variants.
 
 [2.3.0-RC1]
 - Enhancement: Upload and download multiple selected files from the file browser, with one progress popup for the batch
@@ -66,6 +80,7 @@
 - Fixed: Consolidated the two different re-connection methods into one
 - Fixed: Checkboxes in the CMM Workbench and Facing wizard stay visible on the dark background
 - Fixed: Commands sent using the "Send" buttons are now added to the MDI history
+- Fixed: The probe button in the main menu is disabled unless community firmware is loaded, matching the Probing button on the control screen
 
 [2.2.0-RC3]
 - Enhancement: The step size is now synchronized between the main screen and the Probing screen

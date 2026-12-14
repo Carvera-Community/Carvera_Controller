@@ -669,6 +669,11 @@ class Controller:
             parts.append("R%d" % repeat_count)
         self.executeCommand(" ".join(parts) + "\n")
 
+    def executeCommands(self, commands):
+        """Send each command as its own line."""
+        for command in commands:
+            self.executeCommand("%s\n" % command)
+
     def clampToolCommand(self):
         self.executeCommand("M490.1\n")
 
@@ -1364,6 +1369,8 @@ class Controller:
             Clock.schedule_once(partial(self._wait_for_pause_and_continue_cmd_list_execution, remaining_commands), 0.1)
 
     def abortCommand(self):
+        # Lets the UI tell a user-aborted playback apart from one that completed
+        CNC.vars["abort_requested"] = True
         self.executeCommand("abort\n")
 
     def feedholdCommand(self):
@@ -1477,7 +1484,11 @@ class Controller:
                 CNC.vars["vacuummode"] = int(s_fields[3])
             if len(s_fields) >= 9 or len(s_fields) == 5:
                 CNC.vars["spindletemp"] = float(s_fields[4])
-            if len(s_fields) >= 8:
+            # 10-value reports put Auto Ext. Out in field 8 and the ionizer (or a
+            # fixed 0) in field 9. Shorter reports keep Auto Ext. Out last.
+            if len(s_fields) >= 10:
+                CNC.vars["extoutmode"] = int(s_fields[8])
+            elif len(s_fields) >= 8:
                 CNC.vars["extoutmode"] = int(s_fields[-1])
         if "T" in d:
             CNC.vars["tool"] = int(d["T"][0])
@@ -1523,6 +1534,20 @@ class Controller:
             CNC.vars["max_delta"] = float(d["O"][0])
         else:
             CNC.vars["max_delta"] = 0.0
+
+        # |CC:mode,radius,nominal_diameter,wear
+        # mode is 0 (off), 41 (G41 left), or 42 (G42 right). Absent on older firmware.
+        if "CC" in d:
+            cc_fields = d["CC"]
+            CNC.vars["cutter_comp_mode"] = int(cc_fields[0]) if len(cc_fields) > 0 else 0
+            CNC.vars["cutter_comp_radius"] = float(cc_fields[1]) if len(cc_fields) > 1 else 0.0
+            CNC.vars["tool_diameter"] = float(cc_fields[2]) if len(cc_fields) > 2 else 0.0
+            CNC.vars["tool_diameter_wear"] = float(cc_fields[3]) if len(cc_fields) > 3 else 0.0
+        else:
+            CNC.vars["cutter_comp_mode"] = 0
+            CNC.vars["cutter_comp_radius"] = 0.0
+            CNC.vars["tool_diameter"] = 0.0
+            CNC.vars["tool_diameter_wear"] = 0.0
 
         if "H" in d:
             CNC.vars["halt_reason"] = int(d["H"][0])
