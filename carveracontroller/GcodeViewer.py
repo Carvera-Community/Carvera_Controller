@@ -22,6 +22,7 @@ from kivy.properties import BooleanProperty, ListProperty, NumericProperty, Stri
 from kivy.uix.widget import Widget
 from kivy.utils import platform
 
+from carveracontroller.config_store import config_write_one
 from carveracontroller.translation import tr
 from carveracontroller.ui.file_sim_info.summary import FileSimSummary, summarize_file_sim
 
@@ -145,6 +146,8 @@ MIN_ZOOM = 0.1
 MAX_ZOOM = 10.0
 M_PI = 3.141592653
 MESH_LINE_CHUNK = 65500  # Max G-code lines per line_strip mesh (65500 vertices)
+
+CONFIG_GCODE_ZOOM_REVERT = "gcode_zoom_revert"
 
 
 # binary search left key
@@ -906,6 +909,8 @@ class GCodeViewer(Widget):
         self.m_viewMatrix = Matrix()
         self._grid_visible = Config.getboolean("carvera", CONFIG_GRID_VISIBLE_KEY, fallback=True)
         self._path_ghosted = Config.getboolean("carvera", CONFIG_GHOST_PATHS_KEY, fallback=False)
+        self._gcode_zoom_revert = Config.getboolean("carvera", CONFIG_GCODE_ZOOM_REVERT, fallback=False)
+        Config.add_callback(self.update_gcode_zoom_revert, "carvera", CONFIG_GCODE_ZOOM_REVERT)
         self._apply_path_alpha_uniform()
         self._viewer_meshes_active = False
 
@@ -963,6 +968,9 @@ class GCodeViewer(Widget):
         Clock.schedule_interval(self._on_frame_tick, 1 / 60)
 
         self._stop_theme = watch_theme(self._on_theme_changed)
+
+    def update_gcode_zoom_revert(self, _section, _key, _value):
+        self._gcode_zoom_revert = Config.getboolean("carvera", CONFIG_GCODE_ZOOM_REVERT, fallback=False)
 
     def _on_theme_changed(self, theme) -> None:
         self._update_grid_uniforms()
@@ -3062,10 +3070,16 @@ class GCodeViewer(Widget):
 
                 if "button" in touch.profile:
                     if touch.is_mouse_scrolling:
-                        if touch.button == "scrolldown":
-                            self.zoom_out()
-                        elif touch.button == "scrollup":
-                            self.zoom_in()
+                        if self._gcode_zoom_revert:
+                            if touch.button == "scrolldown":
+                                self.zoom_in()
+                            elif touch.button == "scrollup":
+                                self.zoom_out()
+                        else:
+                            if touch.button == "scrolldown":
+                                self.zoom_out()
+                            elif touch.button == "scrollup":
+                                self.zoom_in()
 
                 self.update_proj()
                 self.update_view()
@@ -3141,8 +3155,7 @@ class GCodeViewer(Widget):
         if visible == self._grid_visible:
             return
         self._grid_visible = visible
-        Config.set("carvera", CONFIG_GRID_VISIBLE_KEY, "1" if visible else "0")
-        Config.write()
+        config_write_one("carvera", CONFIG_GRID_VISIBLE_KEY, "1" if visible else "0")
         self._update_grid_uniforms()
         self._scene_dirty = True
 
@@ -3220,8 +3233,7 @@ class GCodeViewer(Widget):
         if enabled == self._path_ghosted:
             return
         self._path_ghosted = enabled
-        Config.set("carvera", CONFIG_GHOST_PATHS_KEY, "1" if enabled else "0")
-        Config.write()
+        config_write_one("carvera", CONFIG_GHOST_PATHS_KEY, "1" if enabled else "0")
         self._apply_path_alpha_uniform()
         self._scene_dirty = True
 

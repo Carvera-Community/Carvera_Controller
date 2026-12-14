@@ -1,3 +1,9 @@
+[2.3.0]
+- Fixed: The bed visualization Z offset did not account for the TLO. Existing beds' Z values must be adjusted by subtracting the TLO of the reference tool/probe.
+- Fixed: Add support for reading the Auto Ext status from a 10-value |S: status report from the Z1.
+- Fixed: A+ and A- jog button tooltips showed the A axis rotating in the opposite direction
+- Fixed: Prevent the app from crashing if it wasn't able to write into the gcode thumbnails cache
+
 [2.3.0-RC2]
 - Change: Gamepad continuous jog speed percentage now scales the selected Jog Speed (same as WHB04), instead of a separate gamepad max-speed setting
 - Fixed: Gamepad hotplug would not detect a reconnected controller

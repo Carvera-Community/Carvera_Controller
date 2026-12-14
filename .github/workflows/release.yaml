@@ -21,15 +21,15 @@ jobs:
           - platform: win64
             arch: x64
     outputs:
-      unsigned-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+      unsigned-artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: 3.12
         architecture: ${{ matrix.arch }}
@@ -66,18 +66,9 @@ jobs:
         }
         poetry run python scripts/build.py --os windows --version $version
 
-    - name: Upload unsigned artifact for SignPath
-      if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
-      id: upload-unsigned
-      uses: actions/upload-artifact@v4
-      with:
-        name: windows-unsigned-${{ matrix.platform }}
-        path: ${{ github.workspace }}/dist/carveracontroller-community-*-windows-x64.exe
-        retention-days: 1
-
     - name: Upload artifact
-      if: ${{ vars.SIGNPATH_ORGANIZATION_ID == '' }}
-      uses: actions/upload-artifact@v4
+      id: upload-artifact
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: windows-assets-${{ matrix.platform }}
         path: ${{ github.workspace }}/dist/carveracontroller-community-*-windows-x64.exe
@@ -99,10 +90,10 @@ jobs:
       run:
         shell: bash
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: 3.12
 
@@ -124,7 +115,7 @@ jobs:
         poetry run python scripts/build.py --os macos --version "$VERSION"
 
     - name: Upload artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: macos-assets-${{ matrix.platform }}
         path: ${{ github.workspace }}/dist/carveracontroller-community-*.dmg
@@ -138,10 +129,10 @@ jobs:
       run:
         shell: bash
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Cache build directory
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
           build
@@ -151,7 +142,7 @@ jobs:
           ${{ runner.os }}-ios-build-
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: 3.12
 
@@ -185,10 +176,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: 3.12
 
@@ -210,7 +201,7 @@ jobs:
           xvfb-run poetry run python scripts/build.py --os linux --version "$VERSION"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux-assets-${{ matrix.platform }}
           path: ${{ github.workspace }}/dist/carveracontroller-community-*.appimage
@@ -225,12 +216,12 @@ jobs:
       run:
         shell: bash
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         fetch-depth: 0  # all history is required for the dynamic versioning plugin
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: 3.12
 
@@ -252,7 +243,7 @@ jobs:
         poetry run python scripts/build.py --os pypi --version "$VERSION"
 
     - name: Upload artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: pypi-assets
         path: ${{ github.workspace }}/dist/*.whl
@@ -260,7 +251,7 @@ jobs:
 
     - name: Publish package to PyPI
       if: startsWith(github.ref, 'refs/tags/')
-      uses: pypa/gh-action-pypi-publish@release/v1
+      uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
   build-android-artifacts:
     name: build-android
@@ -270,15 +261,15 @@ jobs:
       actions: read
       contents: read
     outputs:
-      unsigned-artifact-id: ${{ steps.upload-unsigned-apk.outputs.artifact-id }}
+      unsigned-artifact-id: ${{ steps.upload-apk.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
     - name: Cache Buildozer global directory
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.buildozer
         key: ${{ runner.os }}-buildozer-global
@@ -286,7 +277,7 @@ jobs:
           ${{ runner.os }}-buildozer-global
 
     - name: Cache Buildozer directory in app
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: .buildozer
         key: ${{ runner.os }}-buildozer-app
@@ -294,7 +285,7 @@ jobs:
           ${{ runner.os }}-buildozer-app
 
     - name: Cache Android SDK
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.buildozer/android/platform/android-sdk
         key: ${{ runner.os }}-android-sdk
@@ -302,7 +293,7 @@ jobs:
           ${{ runner.os }}-android-sdk
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
       with:
         python-version: 3.12
 
@@ -316,7 +307,7 @@ jobs:
 
     # Set up Java 17 required by Gradle
     - name: Setup Java 17 required by Gradle
-      uses: actions/setup-java@v3
+      uses: actions/setup-java@e9fbacdec3bb3b6036605a3e6f7995d66773a8c6 # v3
       with:
         distribution: 'temurin'  # or 'zulu', 'liberica', etc.
         java-version: '17'
@@ -334,18 +325,9 @@ jobs:
         fi
         xvfb-run poetry run python scripts/build.py --os android --version "$VERSION" --automation
 
-    - name: Upload unsigned APK for SignPath
-      if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
-      id: upload-unsigned-apk
-      uses: actions/upload-artifact@v4
-      with:
-        name: android-unsigned
-        path: ${{ github.workspace }}/dist/carveracontroller-community-*.apk
-        retention-days: 1
-
     - name: Upload artifact
-      if: ${{ vars.SIGNPATH_ORGANIZATION_ID == '' }}
-      uses: actions/upload-artifact@v4
+      id: upload-apk
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: android-assets
         path: ${{ github.workspace }}/dist/carveracontroller-community-*.apk
@@ -367,10 +349,10 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Download Linux AppImage artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: linux-assets-${{ matrix.platform }}
           path: ./artifacts/
@@ -383,13 +365,13 @@ jobs:
       # TODO: Add support for more platforms with QEMU
       # https://github.com/docker/setup-qemu-action
       #- name: Set up QEMU
-      #  uses: docker/setup-qemu-action@v3
+      #  uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -397,7 +379,7 @@ jobs:
 
       - name: Extract metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/carvera-controller-${{ matrix.platform }}
           tags: |
@@ -406,7 +388,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: assets/packaging/Docker
           push: true
@@ -417,26 +399,21 @@ jobs:
   sign-artifacts:
     name: sign-artifacts
     needs: [build-windows-artifacts, build-android-artifacts]
-    if: ${{ always() && !cancelled() && vars.SIGNPATH_ORGANIZATION_ID != '' && (needs.build-windows-artifacts.result == 'success' || needs.build-android-artifacts.result == 'success') }}
+    if: ${{ always() && !cancelled() && startsWith(github.ref, 'refs/tags/') && vars.SIGNPATH_ORGANIZATION_ID != '' && (needs.build-windows-artifacts.result == 'success' || needs.build-android-artifacts.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 270
     permissions:
       actions: read
       contents: read
-    defaults:
-      run:
-        shell: bash
     env:
       SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG || 'carvera-controller-community' }}
-      # TODO: restore release-signing for tags after release-signing is setup
-      SIGNPATH_SIGNING_POLICY_SLUG: test-signing
+      SIGNPATH_SIGNING_POLICY_SLUG: release-signing
       SIGNPATH_WINDOWS_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_WINDOWS_ARTIFACT_CONFIGURATION_SLUG || 'windows-portable-exe' }}
       SIGNPATH_ANDROID_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ANDROID_ARTIFACT_CONFIGURATION_SLUG || 'android-apk' }}
     steps:
     - name: Submit Windows SignPath signing request
       if: ${{ needs.build-windows-artifacts.result == 'success' }}
       id: signpath-windows
-      uses: signpath/github-action-submit-signing-request@v2
+      uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
       with:
         api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
         organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -449,7 +426,7 @@ jobs:
     - name: Submit Android SignPath signing request
       if: ${{ always() && !cancelled() && needs.build-android-artifacts.result == 'success' }}
       id: signpath-apk
-      uses: signpath/github-action-submit-signing-request@v2
+      uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
       with:
         api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
         organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -459,150 +436,14 @@ jobs:
         github-artifact-id: ${{ needs.build-android-artifacts.outputs.unsigned-artifact-id }}
         wait-for-completion: false
 
-
-    - name: Wait for SignPath signing and download artifacts
-      if: ${{ always() && !cancelled() && (steps.signpath-windows.outputs.signing-request-id != '' || steps.signpath-apk.outputs.signing-request-id != '') }}
-      env:
-        SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-        SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-        WINDOWS_REQUEST_ID: ${{ steps.signpath-windows.outputs.signing-request-id }}
-        ANDROID_REQUEST_ID: ${{ steps.signpath-apk.outputs.signing-request-id }}
-        WAIT_TIMEOUT_SECONDS: "14400"
-      run: |
-        set -euo pipefail
-        connector="https://githubactions.connectors.signpath.io"
-        org="${SIGNPATH_ORGANIZATION_ID}"
-        deadline=$((SECONDS + WAIT_TIMEOUT_SECONDS))
-        names=()
-        ids=()
-        outdirs=()
-        states=()
-        if [ -n "${WINDOWS_REQUEST_ID}" ]; then
-          names+=("Windows")
-          ids+=("${WINDOWS_REQUEST_ID}")
-          outdirs+=("${GITHUB_WORKSPACE}/signed-windows")
-          states+=("pending")
-        fi
-        if [ -n "${ANDROID_REQUEST_ID}" ]; then
-          names+=("Android")
-          ids+=("${ANDROID_REQUEST_ID}")
-          outdirs+=("${GITHUB_WORKSPACE}/signed-android")
-          states+=("pending")
-        fi
-
-        pending_count() {
-          local count=0
-          local state
-          for state in "${states[@]}"; do
-            if [ "${state}" = "pending" ]; then
-              count=$((count + 1))
-            fi
-          done
-          echo "${count}"
-        }
-
-        while [ "$(pending_count)" -gt 0 ]; do
-          if [ "${SECONDS}" -ge "${deadline}" ]; then
-            echo "Timed out after ${WAIT_TIMEOUT_SECONDS}s waiting for: ${names[*]}" >&2
-            exit 1
-          fi
-          for i in "${!names[@]}"; do
-            if [ "${states[$i]}" != "pending" ]; then
-              continue
-            fi
-            if ! body="$(curl -sS --fail -H "Authorization: Bearer ${SIGNPATH_API_TOKEN}" \
-              "${connector}/${org}/SigningRequests/${ids[$i]}/Status?api-version=1.0")"; then
-              echo "${names[$i]} status check failed; will retry"
-              continue
-            fi
-            status="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("status") or "")' <<<"${body}")"
-            is_final="$(python3 -c 'import json,sys; print(str(json.load(sys.stdin).get("isFinalStatus", False)).lower())' <<<"${body}")"
-            echo "${names[$i]} status: ${status} final=${is_final}"
-            if [ "${is_final}" != "true" ]; then
-              continue
-            fi
-            if [ "${status}" != "Completed" ]; then
-              echo "${names[$i]} signing ended with status ${status}" >&2
-              echo "${body}" >&2
-              states[$i]="failed"
-              continue
-            fi
-            mkdir -p "${outdirs[$i]}"
-            curl -sS --fail -L -H "Authorization: Bearer ${SIGNPATH_API_TOKEN}" \
-              -o "${outdirs[$i]}/signed.zip" \
-              "${connector}/${org}/SigningRequests/${ids[$i]}/SignedArtifact?api-version=1.0"
-            unzip -o "${outdirs[$i]}/signed.zip" -d "${outdirs[$i]}"
-            echo "Downloaded and extracted ${names[$i]} signed artifact"
-            states[$i]="completed"
-          done
-          if [ "$(pending_count)" -gt 0 ]; then
-            sleep 15
-          fi
-        done
-
-        failures=()
-        for i in "${!names[@]}"; do
-          if [ "${states[$i]}" != "completed" ]; then
-            failures+=("${names[$i]}")
-          fi
-        done
-        if [ "${#failures[@]}" -ne 0 ]; then
-          echo "Signing failed for: ${failures[*]}" >&2
-          exit 1
-        fi
-
-    - name: Stage signed Windows EXE
-      if: ${{ always() && !cancelled() && steps.signpath-windows.outputs.signing-request-id != '' }}
-      run: |
-        set -euo pipefail
-        mkdir -p dist
-        signed="$(find "${GITHUB_WORKSPACE}/signed-windows" -type f -name 'carveracontroller-community-*-windows-x64.exe' | head -n 1)"
-        if [ -z "${signed}" ]; then
-          echo "Signed Windows EXE was not returned by SignPath" >&2
-          find "${GITHUB_WORKSPACE}/signed-windows" -print >&2 || true
-          exit 1
-        fi
-        cp "${signed}" "${GITHUB_WORKSPACE}/dist/"
-        echo "Copied signed EXE: ${signed}"
-
-    - name: Upload signed Windows artifact
-      if: ${{ always() && !cancelled() && steps.signpath-windows.outputs.signing-request-id != '' }}
-      uses: actions/upload-artifact@v4
-      with:
-        name: windows-assets-win64
-        path: ${{ github.workspace }}/dist/carveracontroller-community-*-windows-x64.exe
-        retention-days: 2
-
-    - name: Stage signed Android APK
-      if: ${{ always() && !cancelled() && steps.signpath-apk.outputs.signing-request-id != '' }}
-      run: |
-        set -euo pipefail
-        mkdir -p dist
-        signed_apk="$(find "${GITHUB_WORKSPACE}/signed-android" -type f -name 'carveracontroller-community-*.apk' | head -n 1)"
-        if [ -z "${signed_apk}" ]; then
-          echo "Signed Android APK was not returned by SignPath" >&2
-          find "${GITHUB_WORKSPACE}/signed-android" -print >&2 || true
-          exit 1
-        fi
-        cp "${signed_apk}" "${GITHUB_WORKSPACE}/dist/"
-        echo "Copied signed APK: ${signed_apk}"
-
-    - name: Upload signed Android artifact
-      if: ${{ always() && !cancelled() && steps.signpath-apk.outputs.signing-request-id != '' }}
-      uses: actions/upload-artifact@v4
-      with:
-        name: android-assets
-        path: ${{ github.workspace }}/dist/carveracontroller-community-*.apk
-        retention-days: 2
-
   publish-release:
-    needs: [ build-windows-artifacts, build-macos-artifacts, build-linux-artifacts, build-pypi-artifacts, build-android-artifacts, sign-artifacts ]
+    needs: [ build-windows-artifacts, build-macos-artifacts, build-linux-artifacts, build-pypi-artifacts, build-android-artifacts ]
     if: ${{ always() && !cancelled() && (needs.build-windows-artifacts.result == 'success' || needs.build-macos-artifacts.result == 'success' || needs.build-linux-artifacts.result == 'success' || needs.build-pypi-artifacts.result == 'success' || needs.build-android-artifacts.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Deleting the old dev release means that on the Publish release step a new dev release is created putting it in the right chronological order
       - name: Delete old dev release (dev builds only)  
@@ -616,13 +457,13 @@ jobs:
           fi
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:  # Skip downloading docker images
           pattern: '*-assets*'
 
       - name: Set up Python for dev release notes
         if: startsWith(github.ref, 'refs/heads/develop')
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: 3.12
 
@@ -639,7 +480,7 @@ jobs:
           git push origin dev --force
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2.2.2
+        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631 # v2.2.2
         with:
           fail_on_unmatched_files: false
           files: |

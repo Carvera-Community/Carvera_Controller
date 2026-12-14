@@ -1,4 +1,3 @@
-import os
 import struct
 
 import quicklz
@@ -15,45 +14,11 @@ MACHINE_CONFIG_FILES = {
 MAX_CONFIG_DOWNLOAD_ATTEMPTS = 3
 
 
-def is_android():
-    return "ANDROID_ARGUMENT" in os.environ or "ANDROID_PRIVATE" in os.environ or "ANDROID_APP_PATH" in os.environ
+# Pick the UI density for this platform. Must run before Kivy is imported;
+# the UI density override in Settings still wins.
+from .dpi_detection import apply_density, is_android, is_ios
 
-
-def is_ios():
-    return os.environ.get("KIVY_BUILD") == "ios"
-
-
-if is_android():
-    try:
-        from jnius import autoclass
-
-        DisplayMetrics = autoclass("android.util.DisplayMetrics")
-        WindowManager = autoclass("android.view.WindowManager")
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-
-        activity = PythonActivity.mActivity
-        metrics = DisplayMetrics()
-        activity.getWindowManager().getDefaultDisplay().getMetrics(metrics)
-        screen_width_density = int(metrics.widthPixels * 10 / 1000) / 10
-        screen_height_density = int(metrics.heightPixels * 10 / 550) / 10
-
-        os.environ["KIVY_METRICS_DENSITY"] = str(min(screen_width_density, screen_height_density))
-
-    except ImportError:
-        print("Pyjnius Import Fail.")
-
-if is_ios() and os.environ.get("CARVERA_UI_IDIOM") == "phone":
-    # Screen dimensions are exported by main.m (UIScreen access from pyobjus
-    # is unreliable). iPad keeps default density; only iPhone is rescaled.
-    try:
-        w_px = int(os.environ["CARVERA_SCREEN_PX_W"])
-        h_px = int(os.environ["CARVERA_SCREEN_PX_H"])
-        screen_width_density = int(w_px * 10 / 1000) / 10
-        screen_height_density = int(h_px * 10 / 550) / 10
-
-        os.environ["KIVY_METRICS_DENSITY"] = str(min(screen_width_density, screen_height_density))
-    except (KeyError, ValueError) as e:
-        print(f"iOS density setup skipped: {e}")
+apply_density()
 
 import csv
 import datetime
@@ -67,6 +32,7 @@ from kivy.core.clipboard import Clipboard
 from kivy.utils import platform as kivy_platform
 
 from . import translation
+from .config_store import config_remove_one, config_write_many, config_write_one
 from .translation import tr
 
 logger = logging.getLogger(__name__)
@@ -186,6 +152,7 @@ from carveracontroller.documentation import resolve_documentation_url
 from carveracontroller.serial_listeners import dispatch_serial_line
 from carveracontroller.timelapse import format_timelapse_status, timelapse_is_recording
 from carveracontroller.ui.config_run import CoordPopup
+from carveracontroller.ui.config_run.CoordPopup import load_zprobe_settings, save_zprobe_settings
 from carveracontroller.ui.file_browser import FileBrowserPopup
 from carveracontroller.ui.file_browser.FileBrowserEditorPopup import FileBrowserEditorPopup
 from carveracontroller.ui.file_browser.sources import (
@@ -1211,9 +1178,19 @@ class ZProbePopup(ModalView):
         """Handle OK button press with validation."""
         is_valid, error_message = self.validate_inputs()
         if is_valid:
-            self.coord_popup.set_config("zprobe", "origin", 1 if self.ids.cbx_origin1.active else 2)
-            self.coord_popup.set_config("zprobe", "x_offset", float(self.ids.txt_x_offset.text))
-            self.coord_popup.set_config("zprobe", "y_offset", float(self.ids.txt_y_offset.text))
+            origin = 1 if self.ids.cbx_origin1.active else 2
+            x_offset = float(self.ids.txt_x_offset.text)
+            y_offset = float(self.ids.txt_y_offset.text)
+            if not save_zprobe_settings(origin, x_offset, y_offset):
+                app = App.get_running_app()
+                app.root.show_message_popup(
+                    tr._("Unable to save Auto Z Probe settings. Check configuration file permissions and try again."),
+                    False,
+                )
+                return
+            self.coord_popup.set_config("zprobe", "origin", origin)
+            self.coord_popup.set_config("zprobe", "x_offset", x_offset)
+            self.coord_popup.set_config("zprobe", "y_offset", y_offset)
             self.coord_popup.load_zprobe_label()
             self.dismiss()
         else:
@@ -1422,7 +1399,9 @@ class DeferredSettingsPanel(SettingsPanel):
             if current == value:
                 return
             config = self.config
-            if config:
+            if config is Config:
+                config_write_one(section, key, value)
+            elif config:
                 config.set(section, key, value)
                 config.write()
             if self.settings:
@@ -1487,13 +1466,19 @@ class ConfigPopup(ModalView):
             commit = getattr(widget, "commit_for_apply", None)
             if commit is not None:
                 commit()
-        # Write pending widget values to their Config instances
+        # Write pending widget values to their Config instances. Only the changed
+        # keys are saved, so untouched settings keep following their defaults.
+        changed = {}
         for widget in self._all_setting_items():
             original = self._widget_snapshot.get((widget.section, widget.key))
             if original is not None and str(widget.value) != str(original):
                 config = widget.panel.config
-                config.set(widget.section, widget.key, widget.value)
-        Config.write()
+                if config is Config:
+                    changed.setdefault(widget.section, {})[widget.key] = widget.value
+                else:
+                    config.set(widget.section, widget.key, widget.value)
+        if changed:
+            config_write_many(changed)
         app.root.apply_setting_changes()
         for widget in self._all_setting_items():
             finish = getattr(widget, "finish_apply", None)
@@ -1546,19 +1531,9 @@ class WCSSettingsPopup(ModalView):
 
     def change_wcs_description(self, wcs):
         """Change the WCS description when the WCS is changed"""
-        if wcs == "G54":
-            Config.set("carvera", "g54_description", self.ids.g54_description.text)
-        elif wcs == "G55":
-            Config.set("carvera", "g55_description", self.ids.g55_description.text)
-        elif wcs == "G56":
-            Config.set("carvera", "g56_description", self.ids.g56_description.text)
-        elif wcs == "G57":
-            Config.set("carvera", "g57_description", self.ids.g57_description.text)
-        elif wcs == "G58":
-            Config.set("carvera", "g58_description", self.ids.g58_description.text)
-        elif wcs == "G59":
-            Config.set("carvera", "g59_description", self.ids.g59_description.text)
-        Config.write()
+        if wcs in ("G54", "G55", "G56", "G57", "G58", "G59"):
+            key = f"{wcs.lower()}_description"
+            config_write_one("carvera", key, self.ids[key].text)
 
     def on_open(self):
         """Parse WCS values from machine and populate fields when popup opens"""
@@ -2846,6 +2821,8 @@ class Makera(RelativeLayout):
 
     alarm_triggered = False
     tool_triggered = False
+    _playback_event_active = False
+    _playback_link_lost = False
 
     used_tools = ListProperty()
     upcoming_tool = 0
@@ -2969,7 +2946,7 @@ class Makera(RelativeLayout):
         self.coord_config = {
             "origin": {"anchor": 1, "x_offset": 0.0, "y_offset": 0.0},
             "margin": {"active": False},
-            "zprobe": {"active": False, "origin": 2, "x_offset": 5.0, "y_offset": 5.0},
+            "zprobe": {"active": False, **load_zprobe_settings()},
             "leveling": {
                 "active": False,
                 "x_points": 5,
@@ -3068,7 +3045,7 @@ class Makera(RelativeLayout):
         # init gcode viewer
         self.gcode_viewer = GCodeViewer()
         self.gcode_viewer.high_precision_time_estimate = Config.getboolean(
-            "carvera", "high_precision_reamining_time_estimate", fallback=True
+            "carvera", "high_precision_remaining_time_estimate", fallback=True
         )
         self.gcode_viewer_container.add_widget(self.gcode_viewer)
         self.gcode_viewer.set_frame_callback(self.gcode_play_call_back)
@@ -3325,9 +3302,14 @@ class Makera(RelativeLayout):
         # Save the last window size.
         # Seems that kivvy uses the window size before dpi scaling in the config,
         # but after dp scaling in Window.size
-        Config.set("graphics", "width", int(Window.size[0] / Metrics.dp))
-        Config.set("graphics", "height", int(Window.size[1] / Metrics.dp))
-        Config.write()
+        config_write_many(
+            {
+                "graphics": {
+                    "width": str(int(Window.size[0] / Metrics.dp)),
+                    "height": str(int(Window.size[1] / Metrics.dp)),
+                }
+            }
+        )
         return False  # Allow the window to close
 
     def load_controller_config(self):
@@ -3338,14 +3320,15 @@ class Makera(RelativeLayout):
 
         # Set default controller config values
         for setting in controller_config_definition:
+            # Some settings (e.g. shell-based playback event commands) only make sense on
+            # certain platforms - the OS sandbox on iOS/Android blocks spawning
+            # processes, so hide those entries there rather than offer a control
+            # that silently does nothing.
+            platforms = setting.pop("platforms", None)
+            if platforms is not None and kivy_platform not in platforms:
+                continue
             if "default" in setting:
                 Config.setdefault(setting["section"], setting["key"], setting["default"])
-                # The bool switch only recognises "0" and "1". An earlier default
-                # of "true" draws the switch off while the feature stays on.
-                if setting["key"] == "mdi_auto_correct_case":
-                    stored = Config.get(setting["section"], setting["key"])
-                    if str(stored).lower() == "true":
-                        Config.set(setting["section"], setting["key"], "1")
                 setting.pop("default", None)
             controller_config.append(setting)
 
@@ -3900,12 +3883,122 @@ class Makera(RelativeLayout):
             if translation.LANGS[lang_key] == lang_desc:
                 if tr.lang != lang_key:
                     tr.switch_lang(lang_key)
-                    Config.set("carvera", "language", lang_key)
-                    Config.write()
+                    config_write_one("carvera", "language", lang_key)
         self.language_popup.dismiss()
         self.config_popup.btn_apply.disabled = True
         self.message_popup.lb_content.text = tr._("Language setting applied, restart Controller app to take effect !")
         self.message_popup.open()
+
+    # -----------------------------------------------------------------------
+    def _update_playback_event(self, machine_not_playing):
+        """Detect playback start/end transitions and fire the configured
+        playback event commands.
+
+        A lost link is not treated as the end of playback, since the machine
+        may still be cutting. The decision is deferred until we reconnect and
+        can see whether the machine is still playing, so auto-reconnect does
+        not produce a spurious end followed by a second start.
+        """
+        state = CNC.vars["state"]
+        if state == NOT_CONNECTED:
+            if self._playback_event_active:
+                self._playback_link_lost = True
+            return
+        if state == CONNECTED and self._playback_link_lost:
+            # Just reconnected - wait for a real status report before deciding
+            return
+
+        if not machine_not_playing:
+            if not self._playback_event_active:
+                self._playback_event_active = True
+                self._playback_link_lost = False
+                CNC.vars["abort_requested"] = False
+                self._run_playback_event_command("start")
+            return
+
+        if not self._playback_event_active:
+            return
+
+        if CNC.vars["abort_requested"] or state == "Alarm":
+            outcome = "failed_or_cancelled"
+        elif self._playback_link_lost and 0 < CNC.vars["playedlines"] < self.selected_file_line_count:
+            # Playback ended while we were disconnected. Community firmware keeps
+            # reporting the last played line until the next playback starts, so
+            # stopping short of the end of the file means it did not complete.
+            outcome = "failed_or_cancelled"
+        else:
+            outcome = "success"
+        self._playback_event_active = False
+        self._playback_link_lost = False
+        CNC.vars["abort_requested"] = False
+        self._run_playback_event_command("end", outcome)
+
+    # -----------------------------------------------------------------------
+    def _run_playback_event_command(self, event, outcome=None):
+        """Run the user-configured shell command for a playback lifecycle event.
+
+        event: "start" or "end"
+        outcome: for "end" events, one of "success" or "failed_or_cancelled"
+
+        The command is read from the "Controller" settings and only runs if
+        playback event commands are enabled there. It is executed asynchronously
+        in a background thread so it never blocks the UI or status polling.
+
+        Desktop only: iOS/Android sandbox app processes and block spawning
+        arbitrary subprocesses, so this is a no-op there even if a synced
+        config file has it enabled.
+        """
+        if kivy_platform in ("ios", "android"):
+            return
+
+        try:
+            if not Config.getboolean("carvera", "enable_playback_event_commands", fallback=False):
+                return
+            if event == "start":
+                command = Config.get("carvera", "playback_start_command", fallback="").strip()
+            elif outcome == "success":
+                command = Config.get("carvera", "playback_success_command", fallback="").strip()
+            else:
+                command = Config.get("carvera", "playback_fail_or_cancel_command", fallback="").strip()
+        except Exception:
+            logger.exception("Failed to read playback event command configuration")
+            return
+
+        if not command:
+            return
+
+        app = App.get_running_app()
+        filename = ""
+        if app is not None:
+            filename = app.selected_remote_filename or app.selected_local_filename or ""
+
+        env = os.environ.copy()
+        env["CARVERA_PLAYBACK_EVENT"] = event
+        env["CARVERA_PLAYBACK_OUTCOME"] = outcome or ""
+        env["CARVERA_PLAYBACK_FILE"] = filename
+
+        def _run(command=command, env=env, event=event, outcome=outcome):
+            try:
+                result = subprocess.run(
+                    command,
+                    shell=True,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                )
+                if result.returncode != 0:
+                    logger.warning(
+                        "Playback event command exited with code %s (event=%s, outcome=%s): %s",
+                        result.returncode,
+                        event,
+                        outcome,
+                        result.stderr.strip(),
+                    )
+            except Exception:
+                logger.exception("Playback event command failed (event=%s, outcome=%s)", event, outcome)
+
+        threading.Thread(target=_run, daemon=True, name=f"playback-event-{event}").start()
 
     # -----------------------------------------------------------------------
     def play(self, file_name, start_line):
@@ -4165,8 +4258,7 @@ class Makera(RelativeLayout):
         self.input_popup.dismiss()
         if not device:
             return False
-        Config.set("carvera", "manual_usb_device", device)
-        Config.write()
+        config_write_one("carvera", "manual_usb_device", device)
         self.openUSB(device)
 
     def open_spindle_or_laser_drop_down(self, button):
@@ -4226,12 +4318,13 @@ class Makera(RelativeLayout):
         self.recent_remote_dir_list.insert(0, new_dir)
         del self.recent_remote_dir_list[5:]
         # save config
+        remote_folders = {}
         for index in range(5):
             if index < len(self.recent_remote_dir_list):
-                Config.set("carvera", "remote_folder_" + str(index + 1), self.recent_remote_dir_list[index])
+                remote_folders["remote_folder_" + str(index + 1)] = self.recent_remote_dir_list[index]
             else:
-                Config.set("carvera", "remote_folder_" + str(index + 1), "")
-        Config.write()
+                remote_folders["remote_folder_" + str(index + 1)] = ""
+        config_write_many({"carvera": remote_folders})
 
     # -----------------------------------------------------------------------
     def open_remote_dir_drop_down(self, button):
@@ -4320,8 +4413,7 @@ class Makera(RelativeLayout):
         if method not in ("wifi", "usb"):
             return
         self.last_connection_method = method
-        Config.set("carvera", "last_connection_method", method)
-        Config.write()
+        config_write_one("carvera", "last_connection_method", method)
 
     def _preferred_reconnect_method(self, for_app_launch=False):
         """
@@ -4344,9 +4436,9 @@ class Makera(RelativeLayout):
         vid_pid, legacy_serial = Utils.parse_usb_device_id(device_id)
         if not vid_pid:
             return
-        Config.set("carvera", "usb_device_id", vid_pid)
-        Config.set("carvera", "usb_serial", (serial or legacy_serial or "").strip())
-        Config.write()
+        config_write_many(
+            {"carvera": {"usb_device_id": vid_pid, "usb_serial": (serial or legacy_serial or "").strip()}}
+        )
 
     def _store_usb_device_id_for_path(self, device_path):
         for entry in Utils.list_identifiable_usb_devices():
@@ -4518,8 +4610,7 @@ class Makera(RelativeLayout):
         self.openWIFI(ip)
 
     def store_machine_address(self, address):
-        Config.set("carvera", "address", address)
-        Config.write()
+        config_write_one("carvera", "address", address)
         self.past_machine_addr = address
 
     def manually_input_ssid(self):
@@ -6065,8 +6156,7 @@ class Makera(RelativeLayout):
             btn_dont_show = Button(text=tr._("Don't Show Again"))
             btn_dont_show.bind(
                 on_release=lambda *a: (
-                    Config.set("carvera", "show_firmware_check", "0"),
-                    Config.write(),
+                    config_write_one("carvera", "show_firmware_check", "0"),
                     popup.dismiss(),
                 )
             )
@@ -6115,8 +6205,7 @@ class Makera(RelativeLayout):
             btn_dont_show = Button(text=tr._("Don't Show Again"))
             btn_dont_show.bind(
                 on_release=lambda *a: (
-                    Config.set("carvera", "show_firmware_check", "0"),
-                    Config.write(),
+                    config_write_one("carvera", "show_firmware_check", "0"),
                     popup.dismiss(),
                 )
             )
@@ -7877,11 +7966,16 @@ class Makera(RelativeLayout):
     def _persist_graph_options(self):
         if not getattr(self, "_graph_options_ready", False):
             return
-        Config.set("carvera", "graph_line1", self.graph_line1_metric)
-        Config.set("carvera", "graph_line2", self.graph_line2_metric)
-        Config.set("carvera", "graph_time_range", str(self.graph_time_range))
-        Config.set("carvera", "graph_granularity", str(self.graph_granularity))
-        Config.write()
+        config_write_many(
+            {
+                "carvera": {
+                    "graph_line1": self.graph_line1_metric,
+                    "graph_line2": self.graph_line2_metric,
+                    "graph_time_range": str(self.graph_time_range),
+                    "graph_granularity": str(self.graph_granularity),
+                }
+            }
+        )
 
     # -----------------------------------------------------------------------
     def _close_graph_controls(self):
@@ -8498,6 +8592,8 @@ class Makera(RelativeLayout):
                 machine_not_playing = CNC.vars["is_playing"] == 0
             else:
                 machine_not_playing = CNC.vars["playedlines"] <= 0
+
+            self._update_playback_event(machine_not_playing)
 
             # update progress bar and set selected
             if machine_not_playing:
@@ -9535,8 +9631,8 @@ class Makera(RelativeLayout):
         if "log_sent_receive" in self.controller_setting_change_list:
             self.controller.log_sent_receive = self.controller_setting_change_list.get("log_sent_receive")
 
-        if "high_precision_reamining_time_estimate" in self.controller_setting_change_list:
-            raw_enabled = self.controller_setting_change_list.get("high_precision_reamining_time_estimate")
+        if "high_precision_remaining_time_estimate" in self.controller_setting_change_list:
+            raw_enabled = self.controller_setting_change_list.get("high_precision_remaining_time_estimate")
             if isinstance(raw_enabled, str):
                 enabled = raw_enabled not in ("0", "false", "False", "")
             else:
@@ -9583,8 +9679,7 @@ class Makera(RelativeLayout):
             clamped = clamp_thumbnail_cache_size(raw_size)
             if str(raw_size) != str(clamped):
                 clamped_text = str(clamped)
-                Config.set("carvera", "file_browser_thumbnail_cache_size", clamped_text)
-                Config.write()
+                config_write_one("carvera", "file_browser_thumbnail_cache_size", clamped_text)
                 settings = getattr(self, "config_popup", None)
                 if settings is not None:
                     for widget in settings._all_setting_items():
@@ -10894,143 +10989,184 @@ def load_app_configs():
             logger.info(f"Log level set to {log_level}")
 
 
-def set_config_defaults(default_lang):
-    # A missing section is a new install. An existing section without the key
-    # is an upgrade, and those users already know the workflow.
-    new_install = not Config.has_section("carvera")
-    if new_install:
-        Config.add_section("carvera")
-
-    if not Config.has_section("input"):
-        Config.add_section("input")
-
+def apply_kivy_config():
+    """Set the Kivy-owned options and save only those keys."""
     if not kivy_platform in ["android", "ios"]:
-        Config.set(
-            "input", "mouse", "mouse,multitouch_on_demand"
-        )  # disable multitouch simulation on non-mobile platforms
+        # disable multitouch simulation on non-mobile platforms
+        config_write_one("input", "mouse", "mouse,multitouch_on_demand")
 
     if kivy_platform == "linux":
         # Remove the default probesysfs entry that treats trackpads as touchscreens.
         # Kivy's default adds '%(name)s = probesysfs,provider=hidinput' which picks up
         # all HID devices including laptop trackpads.
         if Config.has_option("input", "%(name)s"):
-            Config.remove_option("input", "%(name)s")
+            config_remove_one("input", "%(name)s")
         # Re-add probesysfs using mtdev, filtered to devices whose name contains
         # "touchscreen" (case-insensitive). This preserves real touchscreen support
         # while excluding trackpads, which never have "touchscreen" in their device name.
-        Config.set("input", "touchscreen_%(name)s", "probesysfs,provider=mtdev,match=(?i)touchscreen")
+        config_write_one("input", "touchscreen_%(name)s", "probesysfs,provider=mtdev,match=(?i)touchscreen")
 
     # Only update config if running new version
     if not Config.has_option("carvera", "version") or Config.get("carvera", "version") != __version__:
-        Config.set("carvera", "version", __version__)
         # Default params that are not configurable, set only once
-        Config.set("kivy", "window_icon", "data/icon.png")
-        Config.set("kivy", "exit_on_escape", "0")
-        Config.set("kivy", "pause_on_minimize", "0")
+        config_write_many(
+            {
+                "carvera": {"version": __version__},
+                "kivy": {"window_icon": "data/icon.png", "exit_on_escape": "0", "pause_on_minimize": "0"},
+            }
+        )
 
-    # Configurable config options. Don't change if they are already set
-    if not Config.has_option("carvera", "show_update"):
-        Config.set("carvera", "show_update", "1")
-    # No default for CONFIG_INCLUDE_PRERELEASES — the popup infers a
-    # sensible default from the running controller/firmware versions and
-    # writes the key only when the user explicitly toggles the checkbox.
-    if not Config.has_option("carvera", "show_firmware_check"):
-        Config.set("carvera", "show_firmware_check", "1")
-    if not Config.has_option("carvera", "show_tooltips"):
-        Config.set("carvera", "show_tooltips", "1")
-    if not Config.has_option("carvera", "tooltip_delay"):
-        Config.set("carvera", "tooltip_delay", "1.5")
-    if not Config.has_option("carvera", "language"):
-        Config.set("carvera", "language", default_lang)
-    if not Config.has_option("carvera", "theme"):
-        Config.set("carvera", "theme", DEFAULT_THEME)
-    if not Config.has_option("carvera", "local_folder_1"):
-        Config.set("carvera", "local_folder_1", "")
-    if not Config.has_option("carvera", "local_folder_2"):
-        Config.set("carvera", "local_folder_2", "")
-    if not Config.has_option("carvera", "local_folder_3"):
-        Config.set("carvera", "local_folder_3", "")
-    if not Config.has_option("carvera", "local_folder_4"):
-        Config.set("carvera", "local_folder_4", "")
-    if not Config.has_option("carvera", "local_folder_5"):
-        Config.set("carvera", "local_folder_5", "")
-    if not Config.has_option("carvera", "remote_folder_1"):
-        Config.set("carvera", "remote_folder_1", "")
-    if not Config.has_option("carvera", "remote_folder_2"):
-        Config.set("carvera", "remote_folder_2", "")
-    if not Config.has_option("carvera", "remote_folder_3"):
-        Config.set("carvera", "remote_folder_3", "")
-    if not Config.has_option("carvera", "remote_folder_4"):
-        Config.set("carvera", "remote_folder_4", "")
-    if not Config.has_option("carvera", "remote_folder_5"):
-        Config.set("carvera", "remote_folder_5", "")
-    if not Config.has_option("carvera", "custom_bkg_img_dir"):
-        Config.set("carvera", "custom_bkg_img_dir", "")
-    if not Config.has_option("carvera", "invert_y_axis_jogging"):
-        Config.set("carvera", "invert_y_axis_jogging", "0")
+    for key, value in (("allow_screensaver", "0"), ("height", "1440"), ("width", "900")):
+        if not Config.has_option("graphics", key):
+            config_write_one("graphics", key, value)
+
+
+# Settings panel definitions, relative to this package.
+SETTINGS_DEFINITION_FILES = (
+    "controller_config.json",
+    os.path.join("ui", "themes", "config.json"),
+    os.path.join("addons", "keyboard_shortcuts", "keyboard_shortcuts_config.json"),
+    "gcode_viewer_config.json",
+    os.path.join("ui", "file_browser", "config.json"),
+    "pendant_config.json",
+)
+
+# Bool settings whose code checks for "1", so a stored "true" has always behaved as off.
+TRUE_MEANS_OFF_KEYS = {("carvera", "allow_jogging_while_machine_running")}
+
+
+def settings_bool_keys():
+    """Yield (section, key) for every bool setting in the settings panel definitions."""
+    base = os.path.dirname(__file__)
+    for name in SETTINGS_DEFINITION_FILES:
+        try:
+            with open(os.path.join(base, name)) as file:
+                definition = json.load(file)
+        except (OSError, ValueError) as e:
+            logger.error(f"Failed to read {name}: {e}")
+            continue
+        for setting in definition:
+            if setting.get("type") == "bool" and "section" in setting and "key" in setting:
+                yield setting["section"], setting["key"]
+
+
+def normalize_bool_settings():
+    """Rewrite stored "true"/"false" bool settings as "1"/"0".
+
+    Older settings JSON files used "true"/"false" defaults, which were saved to
+    config.ini. The settings switch only understands "1"/"0", so a stored "true"
+    is drawn as off. The switch itself only ever writes "1"/"0", so these values
+    were never chosen by the user. Each key keeps the behaviour it had.
+    """
+    for section, key in settings_bool_keys():
+        if not Config.has_option(section, key):
+            continue
+        value = Config.get(section, key).strip().lower()
+        if value == "true":
+            config_write_one(section, key, "0" if (section, key) in TRUE_MEANS_OFF_KEYS else "1")
+        elif value == "false":
+            config_write_one(section, key, "0")
+
+
+# Config schema version, stored as "MAJOR.MINOR" in [carvera] config_schema_version.
+#
+# - Minor bump (1.0 -> 1.1): fields were only added. No migration is needed;
+#   the stored version is simply raised. An older app with the same major
+#   version can still use the config, since it ignores keys it doesn't know.
+# - Major bump (1.x -> 2.0): a field was removed, renamed or changed meaning.
+#   Add a _migrate_to_vN() step to CONFIG_MIGRATIONS for the new major version.
+CONFIG_SCHEMA_VERSION = (1, 0)
+CONFIG_SCHEMA_KEY = "config_schema_version"
+# Configs written before the schema version existed are treated as 0.0.
+LEGACY_SCHEMA_VERSION = (0, 0)
+
+
+def parse_schema_version(text):
+    """Return "MAJOR.MINOR" (or "MAJOR") as a (major, minor) tuple, or None if invalid."""
+    try:
+        parts = [int(part) for part in str(text).strip().split(".")]
+    except ValueError:
+        return None
+    if len(parts) == 1:
+        parts.append(0)
+    if len(parts) != 2 or any(part < 0 for part in parts):
+        return None
+    return tuple(parts)
+
+
+def format_schema_version(version):
+    return ".".join(str(part) for part in version)
+
+
+def migrate_config(new_install):
+    """Bring the config up to CONFIG_SCHEMA_VERSION. Each step saves only the keys it changes."""
+    current = format_schema_version(CONFIG_SCHEMA_VERSION)
+    if new_install:
+        config_write_one("carvera", "tutorial_completed", "0")
+        config_write_one("carvera", CONFIG_SCHEMA_KEY, current)
+        return
+
+    stored_text = Config.get("carvera", CONFIG_SCHEMA_KEY, fallback="")
+    stored = parse_schema_version(stored_text) or LEGACY_SCHEMA_VERSION
+    if stored[0] > CONFIG_SCHEMA_VERSION[0]:
+        logger.warning(
+            f"Config schema version {stored_text} has a newer major version than this app "
+            f"supports ({current}); skipping config migrations."
+        )
+        return
+
+    # Run the step for every major version newer than the stored one, oldest
+    # first, so an old config is upgraded one major version at a time. The
+    # version is saved after each step, so an interrupted upgrade resumes from
+    # the last step that finished.
+    for major, step in CONFIG_MIGRATIONS:
+        if stored[0] < major:
+            step()
+            stored = (major, 0)
+            config_write_one("carvera", CONFIG_SCHEMA_KEY, format_schema_version(stored))
+
+    # Minor versions only add fields, so they need no step. Never lower a newer
+    # minor version written by a later release of the same major version.
+    if stored < CONFIG_SCHEMA_VERSION:
+        config_write_one("carvera", CONFIG_SCHEMA_KEY, current)
+
+
+def _migrate_to_v1():
+    """Migrate configs from before the schema version existed (0.0) to 1.0."""
+    normalize_bool_settings()
+
     had_jogging_while_running = Config.has_option("carvera", "allow_jogging_while_machine_running")
-    if not had_jogging_while_running:
-        Config.set("carvera", "allow_jogging_while_machine_running", "1")
     if not Config.has_option("carvera", "allow_jogging_while_spindle_on"):
         migrate_spindle_on = had_jogging_while_running and Config.getboolean(
             "carvera", "allow_jogging_while_machine_running", fallback=False
         )
-        Config.set("carvera", "allow_jogging_while_spindle_on", "1" if migrate_spindle_on else "0")
-    if not Config.has_option("carvera", "allow_manual_usb_device"):
-        Config.set("carvera", "allow_manual_usb_device", "0")
-    if not Config.has_option("carvera", "manual_usb_device"):
-        Config.set("carvera", "manual_usb_device", "")
-    if not Config.has_option("carvera", "use_higher_baud"):
-        Config.set("carvera", "use_higher_baud", "0")
-    if not Config.has_option("carvera", "usb_baud_rate"):
-        Config.set("carvera", "usb_baud_rate", "1500000")
-    if not Config.has_option("carvera", "reconnect_method"):
-        Config.set("carvera", "reconnect_method", "wifi")
-    if not Config.has_option("carvera", "usb_device_id"):
-        Config.set("carvera", "usb_device_id", "")
-    if not Config.has_option("carvera", "usb_serial"):
-        Config.set("carvera", "usb_serial", "")
-    if not Config.has_option("carvera", "last_connection_method"):
-        Config.set("carvera", "last_connection_method", "")
-    if not Config.has_option("carvera", "file_browser_location"):
-        Config.set("carvera", "file_browser_location", "")
+        config_write_one("carvera", "allow_jogging_while_spindle_on", "1" if migrate_spindle_on else "0")
+
     # Migrate legacy VID:PID:SERIAL stored in usb_device_id.
     legacy_id = Config.get("carvera", "usb_device_id", fallback="") or ""
     vid_pid, legacy_serial = Utils.parse_usb_device_id(legacy_id)
     if vid_pid and legacy_serial and legacy_id.count(":") >= 2:
-        Config.set("carvera", "usb_device_id", vid_pid)
+        config_write_one("carvera", "usb_device_id", vid_pid)
         if not Config.get("carvera", "usb_serial", fallback=""):
-            Config.set("carvera", "usb_serial", legacy_serial)
-    if not Config.has_option("carvera", "high_precision_reamining_time_estimate"):
-        Config.set("carvera", "high_precision_reamining_time_estimate", "1")
-    if not Config.has_option("carvera", "background_image"):
-        Config.set("carvera", "background_image", "None")
-    if not Config.has_option("graphics", "allow_screensaver"):
-        Config.set("graphics", "allow_screensaver", "0")
-    if not Config.has_option("graphics", "height"):
-        Config.set("graphics", "height", "1440")
-    if not Config.has_option("graphics", "width"):
-        Config.set("graphics", "width", "900")
-    if not Config.has_option("carvera", "instantFSoverride"):
-        Config.set("carvera", "instantFSoverride", "1")
-    if not Config.has_option("carvera", "show_playbar_tool_change_markers"):
-        Config.set("carvera", "show_playbar_tool_change_markers", "1")
-    if not Config.has_option("carvera", "auto_lights_on_connect"):
-        Config.set("carvera", "auto_lights_on_connect", "0")
+            config_write_one("carvera", "usb_serial", legacy_serial)
+
+    # Rename misspelled high_precision_reamining_time_estimate key.
+    old_key = "high_precision_reamining_time_estimate"
+    new_key = "high_precision_remaining_time_estimate"
+    if Config.has_option("carvera", old_key):
+        if not Config.has_option("carvera", new_key):
+            config_write_one("carvera", new_key, Config.get("carvera", old_key))
+        config_remove_one("carvera", old_key)
+
+    # Existing users already know the workflow, so they skip the tour.
     if not Config.has_option("carvera", "tutorial_completed"):
-        Config.set("carvera", "tutorial_completed", "0" if new_install else "1")
+        config_write_one("carvera", "tutorial_completed", "1")
 
-    # G-code viewer defaults
-    if not Config.has_option("carvera", "gcode_auto_show_stock"):
-        Config.set("carvera", "gcode_auto_show_stock", "1")
-    if not Config.has_option("carvera", "gcode_auto_simulate_cut"):
-        Config.set("carvera", "gcode_auto_simulate_cut", "0")
-    if not Config.has_option("carvera", "gcode_viewer_ghost_paths"):
-        Config.set("carvera", "gcode_viewer_ghost_paths", "0")
-    if not Config.has_option("carvera", "gcode_highlight_enabled"):
-        Config.set("carvera", "gcode_highlight_enabled", "1")
 
-    Config.write()
+# One migration step per major schema version, oldest first. For a major bump,
+# add a _migrate_to_vN() function, append (N, _migrate_to_vN) here and set
+# CONFIG_SCHEMA_VERSION to (N, 0). Never edit an earlier step.
+CONFIG_MIGRATIONS = ((1, _migrate_to_v1),)
 
 
 def load_constants():
@@ -11066,9 +11202,7 @@ def load_constants():
 
 
 def main():
-    langname = None
-    if Config.has_option("carvera", "language"):
-        langname = Config.get("carvera", "language")
+    langname = Config.get("carvera", "language", fallback=None)
     translation.init(langname)
 
     # load the global constants
@@ -11077,7 +11211,11 @@ def main():
     # Language translation needs to be globally accessible
     global HALT_REASON
 
-    set_config_defaults(tr.lang)
+    new_install = not Config.has_section("carvera")
+    if new_install:
+        Config.add_section("carvera")
+    apply_kivy_config()
+    migrate_config(new_install)
     load_app_configs()
 
     HALT_REASON = load_halt_translations(tr)

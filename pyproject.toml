@@ -126,9 +126,18 @@ disable_error_code = [
 # Addon packages expose Kivy plugin surfaces with runtime-bound ids and
 # controller objects. They are linted and tested, while package-level mypy
 # focuses on the controller application and shared modules.
+# exclude only skips discovery. The app imports these packages, so without
+# ignore_errors their errors still fail the baseline.
 exclude = [
     '^carveracontroller/addons/',
 ]
+
+[[tool.mypy.overrides]]
+module = [
+    "carveracontroller.addons",
+    "carveracontroller.addons.*",
+]
+ignore_errors = true
 
 [tool.importlinter]
 root_packages = ["carveracontroller"]
