@@ -267,6 +267,13 @@ def local_sibling_path(path: str, new_name: str) -> str:
     return local_child_path(os.path.dirname(path), new_name)
 
 
+def same_local_path(left: str, right: str) -> bool:
+    """True when two local paths name the same file, ignoring trailing separators and case on Windows."""
+    if not left or not right:
+        return False
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+
+
 def rename_local_path(src: str, dest: str) -> None:
     os.replace(src, dest)
 
@@ -307,11 +314,16 @@ def file_type_key(name: str) -> str:
     return TYPE_OTHER
 
 
+def is_plain_gcode_name(name: str) -> bool:
+    """True for an uncompressed G-code file name."""
+    return bool(name) and file_type_key(name) == TYPE_GCODE
+
+
 def is_editable_gcode_name(name: str) -> bool:
     """True for plain or QuickLZ-compressed G-code job files."""
     if not name:
         return False
-    if file_type_key(name) == TYPE_GCODE:
+    if is_plain_gcode_name(name):
         return True
     lowered = name.lower()
     if lowered.endswith(".lz"):
@@ -609,6 +621,7 @@ def compute_action_state(
             show_preview=job_file,
             show_upload=single_file and machine_idle,
             show_upload_and_use=job_file and machine_idle,
+            show_edit=single_file and is_plain_gcode_name(selected_name),
             show_rename=single_item,
             show_delete=selected_count > 0,
             show_new_folder=True,

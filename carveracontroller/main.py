@@ -154,13 +154,15 @@ from carveracontroller.timelapse import format_timelapse_status, timelapse_is_re
 from carveracontroller.ui.config_run import CoordPopup
 from carveracontroller.ui.config_run.CoordPopup import load_zprobe_settings, save_zprobe_settings
 from carveracontroller.ui.file_browser import FileBrowserPopup
-from carveracontroller.ui.file_browser.MachineFileEditorPopup import MachineFileEditorPopup
+from carveracontroller.ui.file_browser.FileBrowserEditorPopup import FileBrowserEditorPopup
 from carveracontroller.ui.file_browser.sources import (
     LOCATION_DEVICE,
     editor_display_name,
     is_editable_gcode_name,
     is_job_file,
+    is_local_preview,
     is_machine_video_path,
+    is_plain_gcode_name,
     listing_has_directory,
     local_child_path,
     local_sibling_path,
@@ -172,6 +174,7 @@ from carveracontroller.ui.file_browser.sources import (
     mkdir_local,
     remove_local_path,
     rename_local_path,
+    same_local_path,
 )
 from carveracontroller.ui.file_browser.thumbnail import (
     clamp_thumbnail_cache_size,
@@ -3010,9 +3013,10 @@ class Makera(RelativeLayout):
         self._remote_deleted_paths = []
         self.input_popup = InputPopup()
         self.manual_wifi_popup = ManualWifiPopup()
-        self.machine_file_editor_popup = MachineFileEditorPopup()
+        self.file_browser_editor_popup = FileBrowserEditorPopup()
         self._machine_editor_original_remote = ""
         self._machine_editor_was_loaded = False
+        self._local_editor_original_path = ""
         self._upload_remote_path_override = None
 
         self.probing_popup = ProbingPopup(self.controller)
@@ -3265,6 +3269,9 @@ class Makera(RelativeLayout):
         manual = getattr(self, "manual_rv", None)
         if manual is not None and manual.data:
             manual.data = [self._format_mdi_entry(entry) for entry in manual.data]
+        editor_popup = getattr(self, "file_browser_editor_popup", None)
+        if editor_popup is not None:
+            editor_popup.refresh_highlighting()
 
     def on_request_close(self, *args):
         stop_syntax = getattr(self, "_stop_syntax_theme", None)
@@ -5319,7 +5326,12 @@ class Makera(RelativeLayout):
         except OSError:
             Clock.schedule_once(partial(self.show_message_popup, tr._("Download file error!"), False), 0)
             return
-        self.machine_file_editor_popup.open_editor(editor_display_name(remote_path), content)
+        self.file_browser_editor_popup.open_editor(
+            editor_display_name(remote_path),
+            content,
+            title=tr._("Edit file on machine"),
+            on_save=self.save_machine_file_editor,
+        )
 
     def save_machine_file_editor(self, filename, content):
         app = App.get_running_app()
@@ -5369,13 +5381,97 @@ class Makera(RelativeLayout):
         self._machine_editor_was_loaded = not renamed and machine_path_key(
             app.selected_remote_filename or ""
         ) == machine_path_key(original_remote)
-        self.machine_file_editor_popup.dismiss()
+        self.file_browser_editor_popup.dismiss()
 
         def after_upload(remote, local):
             if self._machine_editor_was_loaded:
                 self.select_file(remote, local)
 
         self.uploadLocalFile(local_path, after_upload, remote_path=new_remote)
+
+    def open_local_file_editor(self):
+        path = self.file_popup.selected_device_file
+        if not path or os.path.isdir(path):
+            return
+        filename = os.path.basename(os.path.normpath(path))
+        if not is_plain_gcode_name(filename):
+            return
+        try:
+            with open(path, encoding="utf-8") as handle:
+                content = handle.read()
+        except (OSError, UnicodeError):
+            Clock.schedule_once(partial(self.show_message_popup, tr._("Could not read file"), False), 0)
+            return
+        self._local_editor_original_path = path
+        self.file_browser_editor_popup.open_editor(
+            filename,
+            content,
+            title=tr._("Edit file on this device"),
+            on_save=self.save_local_file_editor,
+        )
+
+    def save_local_file_editor(self, filename, content):
+        new_name = (filename or "").strip()
+        if not new_name:
+            Clock.schedule_once(partial(self.show_message_popup, tr._("Filename is required"), False), 0)
+            return
+        if os.path.basename(new_name) != new_name or ".." in new_name or new_name in (".", ".."):
+            Clock.schedule_once(partial(self.show_message_popup, tr._("Invalid filename"), False), 0)
+            return
+        if not is_plain_gcode_name(new_name):
+            Clock.schedule_once(partial(self.show_message_popup, tr._("Only G-code files can be edited"), False), 0)
+            return
+
+        original = self._local_editor_original_path
+        if not original:
+            return
+        dest = local_sibling_path(original, new_name)
+        if not dest:
+            Clock.schedule_once(partial(self.show_message_popup, tr._("Invalid filename"), False), 0)
+            return
+        renamed = not same_local_path(original, dest)
+        if renamed and os.path.exists(dest):
+            self.confirm_popup.lb_title.text = tr._("File Already Exists")
+            self.confirm_popup.lb_content.text = tr._("Confirm to overwrite file:") + " \n '%s'?" % (new_name)
+            self.confirm_popup.cancel = None
+            self.confirm_popup.confirm = partial(self._perform_local_file_editor_save, dest, content)
+            self.confirm_popup.open()
+            return
+        self._perform_local_file_editor_save(dest, content)
+
+    def _perform_local_file_editor_save(self, dest, content):
+        original = self._local_editor_original_path
+        renamed = not same_local_path(original, dest)
+        try:
+            with open(dest, "w", encoding="utf-8", newline="") as handle:
+                handle.write(content)
+        except OSError:
+            Clock.schedule_once(partial(self.show_message_popup, tr._("Could not save file"), False), 0)
+            return
+
+        app = App.get_running_app()
+        was_preview = (
+            not renamed
+            and app is not None
+            and is_local_preview(app.selected_remote_filename or "", app.selected_local_filename or "")
+            and same_local_path(app.selected_local_filename, original)
+        )
+        self.file_browser_editor_popup.dismiss()
+        if was_preview:
+            self._reload_edited_local_preview(dest)
+            return
+        self.file_popup.list_device_dir(self.file_popup.device_dir)
+
+    def _reload_edited_local_preview(self, path):
+        app = App.get_running_app()
+        app.selected_local_filename = path
+        app.selected_remote_filename = ""
+        self.file_popup.dismiss()
+        self.progress_popup.progress_value = 0
+        self.progress_popup.btn_cancel.disabled = True
+        self.progress_popup.progress_text = tr._("Opening local file") + "\n%s" % path
+        self.progress_popup.open()
+        threading.Thread(target=self.load_gcode_file, args=(path,), daemon=True).start()
 
     # -----------------------------------------------------------------------
     def check_and_save_to_device(self):

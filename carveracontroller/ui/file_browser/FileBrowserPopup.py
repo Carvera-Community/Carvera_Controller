@@ -436,8 +436,12 @@ class FileBrowserPopup(ModalView):
 
     def on_edit(self):
         makera = _makera()
-        if makera is not None:
-            makera.open_machine_file_editor()
+        if makera is None:
+            return
+        if self.location == LOCATION_DEVICE:
+            makera.open_local_file_editor()
+            return
+        makera.open_machine_file_editor()
 
     def on_rename(self):
         makera = _makera()
