@@ -383,11 +383,15 @@ if WHB04_SUPPORTED:
             )
             scroll.add_widget(lbl)
 
-            btn = Button(text="Exit", size_hint_y=None, height=dp(44))
+            buttons = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(10))
+            btn_exit = Button(text=tr._("Exit"))
+            btn_continue = Button(text=tr._("Continue without Pendant"))
+            buttons.add_widget(btn_exit)
+            buttons.add_widget(btn_continue)
 
             content = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(10))
             content.add_widget(scroll)
-            content.add_widget(btn)
+            content.add_widget(buttons)
 
             popup = Popup(
                 title="Pendant Permission Error",
@@ -395,7 +399,8 @@ if WHB04_SUPPORTED:
                 size_hint=(0.85, 0.65),
                 auto_dismiss=False,
             )
-            btn.bind(on_release=lambda *_: App.get_running_app().stop())
+            btn_exit.bind(on_release=lambda *_: App.get_running_app().stop())
+            btn_continue.bind(on_release=lambda *_: popup.dismiss())
             popup.open()
 
 
