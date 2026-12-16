@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 from kivy.app import App
 
+from carveracontroller.connections import visible_machine
+
 
 class ProbingPopup(ModalView):
     controller: Controller
@@ -192,17 +194,20 @@ class ProbingPopup(ModalView):
             return
         if app is None:
             app = App.get_running_app()
-        if app is None:
+        owner = visible_machine(app)
+        if owner is None or not hasattr(owner, "bind"):
             return
-        app.bind(mdi_data=self._on_mdi_data)
+        owner.bind(mdi_data=self._on_mdi_data)
+        self._mdi_owner = owner
         self._mdi_data_bound = True
 
     def _unbind_mdi_data(self):
         if not self._mdi_data_bound:
             return
-        app = App.get_running_app()
-        if app is not None:
-            app.unbind(mdi_data=self._on_mdi_data)
+        owner = getattr(self, "_mdi_owner", None)
+        if owner is not None:
+            owner.unbind(mdi_data=self._on_mdi_data)
+        self._mdi_owner = None
         self._mdi_data_bound = False
 
     def _on_mdi_data(self, _instance, _value):
@@ -210,9 +215,12 @@ class ProbingPopup(ModalView):
 
     def link_shared_data_with_refresh(self, popup):
         app = App.get_running_app()
-        app.mdi_data.clear()
+        owner = visible_machine(app)
+        if owner is None:
+            return
+        owner.mdi_data.clear()
         try:
-            popup.ids.manual_rvPopup.data = app.mdi_data
+            popup.ids.manual_rvPopup.data = owner.mdi_data
         except IndexError:
             logger.error("Recycle view layout change ignored")
 

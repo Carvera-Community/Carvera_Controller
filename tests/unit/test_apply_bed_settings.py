@@ -12,6 +12,10 @@ def _makera(**kwargs) -> Makera:
     root.gcode_viewer.set_bed = MagicMock(return_value=True)
     root._selected_file_machine_key = None
     root.show_message_popup = MagicMock()
+    root.model = "C1"
+    root.state = "Idle"
+    root.selected_local_filename = ""
+    root.selected_remote_filename = "job.nc"
     for key, value in kwargs.items():
         setattr(root, key, value)
     return root
@@ -73,7 +77,7 @@ def test_shows_bed_when_machine_key_not_yet_recorded(monkeypatch):
 
 
 def test_hides_bed_when_disconnected(monkeypatch):
-    root = _makera(_selected_file_machine_key="wifi:10.0.0.1")
+    root = _makera(_selected_file_machine_key="wifi:10.0.0.1", model="", state=NOT_CONNECTED)
     root._get_current_machine_connection_key = lambda: None
     monkeypatch.setattr(
         "carveracontroller.main.App.get_running_app",

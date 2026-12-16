@@ -59,8 +59,8 @@ def alarm_vars():
 
 
 def _apply(host):
-    with patch("carveracontroller.main.App.get_running_app", return_value=SimpleNamespace(state="Alarm")):
-        Makera._apply_estop_note_to_halt_popup(host)
+    host.state = "Alarm"
+    Makera._apply_estop_note_to_halt_popup(host)
 
 
 def test_does_not_append_when_estop_not_engaged(halt_host):
@@ -127,6 +127,7 @@ def test_skips_non_halt_popup_title(halt_host):
 
 def test_appends_when_title_uses_translated_halt_prefix(halt_host):
     halt_host.unlock_popup.lb_title.text = ZH_TITLE
+    halt_host.state = "Alarm"
     CNC.vars["st_e_stop"] = 1
 
     def fake_tr(s):
@@ -136,9 +137,6 @@ def test_appends_when_title_uses_translated_halt_prefix(halt_host):
             NOTE: NOTE,
         }.get(s, s)
 
-    with (
-        patch("carveracontroller.main.tr._", side_effect=fake_tr),
-        patch("carveracontroller.main.App.get_running_app", return_value=SimpleNamespace(state="Alarm")),
-    ):
+    with patch("carveracontroller.main.tr._", side_effect=fake_tr):
         Makera._apply_estop_note_to_halt_popup(halt_host)
     assert halt_host.unlock_popup.lb_content.text == NOTE + "\n\n" + BODY

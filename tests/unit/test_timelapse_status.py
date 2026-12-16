@@ -53,7 +53,7 @@ def test_short_timelapse_suffix_leaves_position_and_clears_recording():
 def test_recording_mark_follows_the_firmware_bit():
     assert timelapse_is_recording(1) is True
     assert timelapse_is_recording(0) is False
-    app = SimpleNamespace(
+    session = SimpleNamespace(
         state="Hold",
         timelapse_recording=False,
         timelapse_status=False,
@@ -65,16 +65,16 @@ def test_recording_mark_follows_the_firmware_bit():
     CNC.vars["tl_transfer"] = 0
     CNC.vars["tl_sd_used"] = 10
     CNC.vars["tl_sd_total"] = 20
-    Makera._refresh_timelapse_indicator(None, app)
-    assert app.timelapse_recording is True
-    assert app.timelapse_status is True
-    assert "Recording: yes" in app.timelapse_status_text
+    Makera._refresh_timelapse_indicator(session)
+    assert session.timelapse_recording is True
+    assert session.timelapse_status is True
+    assert "Recording: yes" in session.timelapse_status_text
 
     CNC.vars["tl_recording"] = 0
-    app.state = "Run"
-    Makera._refresh_timelapse_indicator(None, app)
-    assert app.timelapse_recording is False
-    assert "Recording: no" in app.timelapse_status_text
+    session.state = "Run"
+    Makera._refresh_timelapse_indicator(session)
+    assert session.timelapse_recording is False
+    assert "Recording: no" in session.timelapse_status_text
 
 
 def test_timelapse_status_reports_e_fields():

@@ -9,8 +9,8 @@ from tests.integration.conftest import pump_frames
 
 
 def _reset_pager(app):
-    app.curr_page = 1
-    app.total_pages = 1
+    app.session.curr_page = 1
+    app.session.total_pages = 1
     app.root.selected_file_line_count = 0
     pump_frames(5)
 
@@ -28,8 +28,8 @@ class TestGCodePageBar:
         kivy_app.root.content.current = "File"
         kivy_app.root.cmd_manager.current = "gcode_cmd_page"
         kivy_app.root.selected_file_line_count = 25000
-        kivy_app.curr_page = 2
-        kivy_app.total_pages = 3
+        kivy_app.session.curr_page = 2
+        kivy_app.session.total_pages = 3
         pump_frames(5)
         try:
             bar = kivy_app.root.gcode_page_bar
@@ -50,8 +50,8 @@ class TestGCodePageBar:
         kivy_app.root.content.current = "File"
         kivy_app.root.cmd_manager.current = "gcode_cmd_page"
         kivy_app.root.selected_file_line_count = 25000
-        kivy_app.curr_page = 1
-        kivy_app.total_pages = 3
+        kivy_app.session.curr_page = 1
+        kivy_app.session.total_pages = 3
         pump_frames(5)
         try:
             bar = kivy_app.root.gcode_page_bar
@@ -68,15 +68,15 @@ class TestGCodePageBar:
         kivy_app.root.cmd_manager.current = "gcode_cmd_page"
         kivy_app.root.gcode_cannot_visualise = False
         kivy_app.root.selected_file_line_count = 25000
-        kivy_app.curr_page = 1
-        kivy_app.total_pages = 3
+        kivy_app.session.curr_page = 1
+        kivy_app.session.total_pages = 3
         pump_frames(5)
         assert kivy_app.root.gcode_page_bar.bar_visible is True
 
         def mutate():
             kivy_app.root.selected_file_line_count = 500
-            kivy_app.curr_page = 1
-            kivy_app.total_pages = 1
+            kivy_app.session.curr_page = 1
+            kivy_app.session.total_pages = 1
 
         thread = threading.Thread(target=mutate)
         thread.start()
@@ -85,7 +85,7 @@ class TestGCodePageBar:
         try:
             bar = kivy_app.root.gcode_page_bar
             assert kivy_app.root.selected_file_line_count == 500
-            assert kivy_app.total_pages == 1
+            assert kivy_app.session.total_pages == 1
             assert bar.bar_visible is False
             assert bar.page_label == "1 / 1"
             assert bar.range_label == "1–500"

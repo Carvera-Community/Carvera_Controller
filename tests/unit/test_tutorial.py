@@ -472,7 +472,7 @@ def test_help_menu_offers_documentation_then_the_tour():
     from carveracontroller.main import Makera
 
     menu_text = (_ROOT / "carveracontroller" / "makera.kv").read_text(encoding="utf-8")
-    assert "app.root.open_help_menu(self)" in menu_text
+    assert "widget_session(self).open_help_menu(self)" in menu_text
     assert "text: 'Guided tour'" not in menu_text
 
     menu = DropDown()

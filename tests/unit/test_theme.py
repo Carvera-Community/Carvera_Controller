@@ -423,7 +423,9 @@ def test_theme_helpers_return_tokens():
 
 def test_set_theme_repaints_the_status_color():
     """A palette switch must keep the machine-state tint, not text_muted."""
+    from kivy.event import EventDispatcher
     from kivy.factory import Factory
+    from kivy.properties import BooleanProperty, StringProperty
     from kivy.uix.widget import Widget
 
     from carveracontroller.CNC import CNC
@@ -435,8 +437,7 @@ def test_set_theme_repaints_the_status_color():
     app = _ensure_theme(App.get_running_app() or _SettingsThemeApp())
     previous_name = app.theme.name
     previous_root = app.root
-    had_state = "state" in app.properties() or "state" in getattr(app, "__dict__", {})
-    previous_state = getattr(app, "state", None)
+    previous_session = getattr(app, "session", None)
     saved_color = CNC.vars.get("color")
     Builder.load_string(
         "<StatusColorProbe@Widget>:\n    color: app.theme.text_muted\n",
@@ -447,7 +448,12 @@ def test_set_theme_repaints_the_status_color():
         root = Widget()
         root.status_data_view = probe
         app.root = root
-        app.state = "Run"
+
+        class _StateStandIn(EventDispatcher):
+            state = StringProperty("Run")
+            show_gcode_ctl_bar = BooleanProperty(False)
+
+        app.session = _StateStandIn()
         probe.color = list(machine_state_color("Run"))
         app._reapply_status_color = MakeraApp._reapply_status_color.__get__(app)
         MakeraApp.set_theme(app, _other_palette(app.theme.name))
@@ -457,10 +463,7 @@ def test_set_theme_repaints_the_status_color():
     finally:
         Builder.unload_file("status-color-reapply-test.kv")
         app.root = previous_root
-        if had_state:
-            app.state = previous_state
-        elif "state" in getattr(app, "__dict__", {}):
-            del app.state
+        app.session = previous_session
         if previous_name in theme_names():
             app.theme.apply_palette(previous_name)
         if saved_color is not None:

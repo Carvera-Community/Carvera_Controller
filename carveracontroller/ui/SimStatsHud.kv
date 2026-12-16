@@ -1,3 +1,4 @@
+#:import widget_session carveracontroller.connections.widget_session
 #:import tr carveracontroller.__main__.tr
 
 <SimStatsHudIcon>:
@@ -16,8 +17,8 @@
     size: self.minimum_size
     padding: 0, 0, 0, dp(8)
     spacing: 0
-    opacity: 1 if self.hud_visible and app.show_gcode_ctl_bar else 0
-    disabled: not self.hud_visible or not app.show_gcode_ctl_bar
+    opacity: 1 if self.hud_visible and app.session.show_gcode_ctl_bar else 0
+    disabled: not self.hud_visible or not app.session.show_gcode_ctl_bar
     canvas.before:
         Color:
             rgba: app.theme.viewer_hud_bg
@@ -68,12 +69,12 @@
             icon_source: 'data/information-outline.png'
             tooltip_txt: tr._('File info')
             pos_hint: {'center_y': 0.5}
-            on_release: app.root.open_file_sim_info_popup()
+            on_release: widget_session(self).open_file_sim_info_popup()
         SimStatsHudIcon:
             icon_source: 'data/cog.png'
             tooltip_txt: tr._('Stock settings')
             pos_hint: {'center_y': 0.5}
-            on_release: app.root.open_stock_settings_popup()
+            on_release: widget_session(self).open_stock_settings_popup()
         SimStatsHudIcon:
             icon_source: 'data/eye.png'
             icon_active: root.view_mode == 'simulation'

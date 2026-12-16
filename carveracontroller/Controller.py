@@ -20,6 +20,7 @@ from functools import partial
 
 from . import Utils
 from .CNC import CMDPAT, CNC, LASER_TOOL_NUMBER, PARENPAT, SEMIPAT, ZPROBE_TOOL_NUMBER
+from .cnc_session import bind_cnc_vars
 from .protocols import MessageKind, ProtocolSession
 from .ui.tutorial.session import blocks_machine_io, demo_is_active
 from .USBBulkStream import USBBulkStream, is_usb_bulk_address
@@ -149,6 +150,8 @@ class Controller:
         self.sendCANCEL = False
 
         self.thread = None
+        # One event per connection. The class-level Event would stop every session.
+        self.stop = threading.Event()
 
         self.posUpdate = False  # Update position
         self.diagnoseUpdate = False
@@ -483,17 +486,40 @@ class Controller:
         self.executeCommand("reset\n")
 
     def change(self):
-        app = App.get_running_app()
-        if app.has_atc:
+        machine = self._machine()
+        if machine is not None and machine.has_atc:
             self.executeCommand("M490.4\n")
         else:
             self.executeCommand("M490.2\n")
 
-    def setFeedScale(self, scale):
+    def _instant_feed_override(self, machine) -> bool:
+        if machine is not None and hasattr(machine, "instantFSoverride"):
+            return bool(machine.instantFSoverride)
         app = App.get_running_app()
+        root = getattr(app, "root", None) if app is not None else None
+        return bool(getattr(root, "instantFSoverride", False))
+
+    def _machine(self):
+        """Connection this controller serves, or the one on screen."""
+        session = getattr(self, "session", None)
+        if isinstance(getattr(session, "_cnc_vars", None), dict):
+            return session
+        app = App.get_running_app()
+        if app is None:
+            return None
+        visible = getattr(app, "session", None)
+        if isinstance(getattr(visible, "_cnc_vars", None), dict):
+            return visible
+        return None
+
+    def setFeedScale(self, scale):
+        machine = self._machine()
         if (
-            app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v("2.1.0")
-        ) and app.root.instantFSoverride:
+            machine is not None
+            and machine.is_community_firmware
+            and machine.fw_version_digitized >= Utils.digitize_v("2.1.0")
+            and self._instant_feed_override(machine)
+        ):
             self.executeCommand("$F S%d\n" % (scale))
             return
         self.executeCommand("M220 S%d\n" % (scale))
@@ -502,10 +528,13 @@ class Controller:
         self.executeCommand("M325 S%d\n" % (scale))
 
     def setSpindleScale(self, scale):
-        app = App.get_running_app()
+        machine = self._machine()
         if (
-            app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v("2.1.0")
-        ) and app.root.instantFSoverride:
+            machine is not None
+            and machine.is_community_firmware
+            and machine.fw_version_digitized >= Utils.digitize_v("2.1.0")
+            and self._instant_feed_override(machine)
+        ):
             self.executeCommand("$O S%d\n" % (scale))
             return
         self.executeCommand("M223 S%d\n" % (scale))
@@ -830,11 +859,12 @@ class Controller:
             return (None, None, None, None)
 
         try:
-            app = App.get_running_app()
-            if not app or not hasattr(app.root, "gcode_viewer") or not app.root.gcode_viewer:
+            machine = self._machine()
+            viewer = getattr(machine, "gcode_viewer", None) if machine is not None else None
+            if viewer is None:
                 return (None, None, None, None)
 
-            gcode_viewer = app.root.gcode_viewer
+            gcode_viewer = viewer
 
             # Check if gcode_viewer has the necessary data
             if not hasattr(gcode_viewer, "raw_linenumbers") or not gcode_viewer.raw_linenumbers:
@@ -1178,7 +1208,7 @@ class Controller:
         position = self._get_line_position_from_gcode_viewer(prev_line) if prev_line else (None, None, None, None)
         x, y, z, a = position
 
-        app = App.get_running_app() if App is not None else None
+        machine = self._machine()
 
         # Find additional commands to insert after "goto"
         # Note the use of buffer is to avoid the firmware bug https://github.com/Carvera-Community/Carvera_Community_Firmware/issues/211
@@ -1307,7 +1337,7 @@ class Controller:
             additional_commands.append(f"buffer {g0_xy}")
 
         # Only move A when CNC parser marked the loaded program as 4-axis
-        if a is not None and app is not None and app.has_4axis:
+        if a is not None and machine is not None and machine.has_4axis:
             a_machine = a * -1  # need to flip positive to negative due to a "right hand rule" rotation in gcode viewer
             additional_commands.append(f"buffer G0 A{a_machine:.3f}")
         # Set the G1 feed modal
@@ -1326,8 +1356,8 @@ class Controller:
         # the bug is that it goes to the end of the line specified instead of start.
         start_line_comment = ""
 
-        if app is not None and not (
-            app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v("2.1.0")
+        if machine is not None and not (
+            machine.is_community_firmware and machine.fw_version_digitized >= Utils.digitize_v("2.1.0")
         ):
             start_line = int(start_line) - 1
             start_line_comment = ";using number-1 as goto is bugged and off by one in this fw version"
@@ -1420,7 +1450,7 @@ class Controller:
         d = {a: [float(y) for y in b.split(",")] for a, b in [x.split(":") for x in l[1:]]}
         if "R" in d:
             CNC.vars["rotation_angle"] = float(d["R"][0])
-            CNC.can_rotate_wcs = True
+            CNC.vars["can_rotate_wcs"] = True
         else:
             CNC.vars["rotation_angle"] = 0.0
         if "G" in d:
@@ -1686,9 +1716,16 @@ class Controller:
             return "USB" if is_usb_bulk_address(address) else "USB serial"
         return "WiFi"
 
+    def _bind_session_vars(self):
+        """Status parsed on this thread belongs to this connection."""
+        vars_dict = getattr(self, "_cnc_vars", None)
+        if vars_dict is not None:
+            bind_cnc_vars(vars_dict)
+
     def open(self, conn_type, address):
         if demo_is_active():
             return False
+        self._bind_session_vars()
         # init connection
         method = self._connection_method_label(conn_type, address)
         # Single user-visible connect log (monitorSerial emits one MDI Received line).
@@ -1742,7 +1779,7 @@ class Controller:
                 self.log.put((self.MSG_ERROR, "Controller clear thread error!"))
             self.comms.detect_and_select(transport)
             self.stream = transport
-            self.thread = threading.Thread(target=self.streamIO)
+            self.thread = threading.Thread(target=self.streamIO, daemon=True)
             self.thread.start()
             self._refresh_heartbeat = True
             # USB serial needs a longer post-reset grace; bulk USB and WiFi are ready sooner.
@@ -1759,6 +1796,7 @@ class Controller:
     # Close connection port
     # ----------------------------------------------------------------------
     def close(self):
+        self._bind_session_vars()
         if self.stream is None:
             return
         try:
@@ -1782,6 +1820,7 @@ class Controller:
 
     def close_manual(self):
         """Close connection manually (user initiated) - don't auto-reconnect"""
+        self._bind_session_vars()
         if self.stream is None:
             return
         method = self._connection_method_label()
@@ -2349,6 +2388,7 @@ class Controller:
     # thread performing I/O on serial line
     # ----------------------------------------------------------------------
     def streamIO(self):
+        self._bind_session_vars()
         self.sio_status = False
         self.sio_diagnose = False
         dynamic_delay = 0.1
@@ -2433,7 +2473,7 @@ class Controller:
         if current_wcs_matches:
             # if not on community firmware or rotation angle is not set,
             # the active coordinate system is tracked through the "get wcs" command
-            if not self.is_community_firmware or not CNC.can_rotate_wcs:
+            if not self.is_community_firmware or not CNC.vars.get("can_rotate_wcs", False):
                 CNC.vars["active_coord_system"] = CNC.wcs_names.index(current_wcs_matches[0])
             return
 
@@ -2450,7 +2490,7 @@ class Controller:
                     z = float(values[2])
                     a = float(values[3])
                     b = float(values[4])  # B is always 0
-                    if self.is_community_firmware and CNC.can_rotate_wcs:
+                    if self.is_community_firmware and CNC.vars.get("can_rotate_wcs", False):
                         rotation = float(values[5])
                     else:
                         rotation = 0.0

@@ -6,7 +6,7 @@ import sys
 from typing import NamedTuple
 
 from kivy.app import App
-from kivy.clock import mainthread
+from kivy.clock import Clock, mainthread
 from kivy.factory import Factory
 from kivy.properties import BooleanProperty, NumericProperty, StringProperty
 from kivy.uix.boxlayout import BoxLayout
@@ -65,37 +65,52 @@ class GCodePageBar(BoxLayout):
     forward_disabled = BooleanProperty(True)
 
     def on_kv_post(self, base_widget):
-        self._bind_app()
+        self._line_count_owner = None
+        self._bind_owner()
+        Clock.schedule_once(lambda dt: self._bind_owner(), 0)
 
-    def _bind_app(self):
-        app = App.get_running_app()
-        if app is None:
+    def _bind_owner(self, *_args):
+        if getattr(self, "_line_count_owner", None) is not None:
             return
-        app.bind(
+        owner = self._owning_controller()
+        if owner is None:
+            return
+        owner.bind(
             curr_page=self._refresh_labels,
             total_pages=self._refresh_labels,
             loading_page=self._refresh_labels,
             state=self._refresh_labels,
+            selected_file_line_count=self._refresh_labels,
         )
-        root = getattr(app, "root", None)
-        if root is not None:
-            root.bind(selected_file_line_count=self._refresh_labels)
+        self._line_count_owner = owner
         self._refresh_labels()
+
+    def _owning_controller(self):
+        widget = self.parent
+        while widget is not None:
+            properties = getattr(widget, "properties", None)
+            if callable(properties) and "selected_file_line_count" in properties():
+                return widget
+            widget = widget.parent
+        app = App.get_running_app()
+        root = getattr(app, "root", None) if app is not None else None
+        if root is not None and "selected_file_line_count" in root.properties():
+            return root
+        return None
 
     @mainthread
     def _refresh_labels(self, *_args):
-        app = App.get_running_app()
-        if app is None:
+        owner = getattr(self, "_line_count_owner", None) or self._owning_controller()
+        if owner is None:
             return
-        root = getattr(app, "root", None)
-        line_count = int(getattr(root, "selected_file_line_count", 0) or 0) if root is not None else 0
-        state = gcode_page_bar_state(app.curr_page, app.total_pages, line_count, _max_load_lines())
-        machine_busy = app.state not in ("Idle", "N/A")
+        line_count = int(getattr(owner, "selected_file_line_count", 0) or 0)
+        state = gcode_page_bar_state(owner.curr_page, owner.total_pages, line_count, _max_load_lines())
+        machine_busy = owner.state not in ("Idle", "N/A")
         self.page_label = state.page_label
         self.range_label = state.range_label
         self.bar_visible = state.visible
-        self.backward_disabled = bool(app.loading_page or app.curr_page == 1 or machine_busy)
-        self.forward_disabled = bool(app.loading_page or app.curr_page == app.total_pages or machine_busy)
+        self.backward_disabled = bool(owner.loading_page or owner.curr_page == 1 or machine_busy)
+        self.forward_disabled = bool(owner.loading_page or owner.curr_page == owner.total_pages or machine_busy)
 
     def go_first_page(self):
         self._call_controller("first_page")
@@ -110,9 +125,8 @@ class GCodePageBar(BoxLayout):
         self._call_controller("last_page")
 
     def _call_controller(self, name):
-        app = App.get_running_app()
-        root = getattr(app, "root", None) if app is not None else None
-        method = getattr(root, name, None) if root is not None else None
+        owner = getattr(self, "_line_count_owner", None) or self._owning_controller()
+        method = getattr(owner, name, None) if owner is not None else None
         if callable(method):
             method()
 

@@ -305,6 +305,15 @@ from .CNC import (
     is_probe_tools_range,
     unit_scale_to_mm,
 )
+from .cnc_session import bind_cnc_vars, new_session_vars, reset_cnc_vars
+from .connections import (
+    ConnectionHost,
+    allow_multiple_connections,
+    session_is_connected,
+    should_open_additional_session,
+    visible_machine,
+    widget_session,
+)
 from .Controller import (
     CONN_USB,
     CONN_WIFI,
@@ -516,8 +525,7 @@ class MDITextInput(TextInput):
         if not cmd_to_send:
             return
         hide_mdi_intellisense()
-        app = App.get_running_app()
-        app.root.send_cmd()
+        widget_session(self).send_cmd()
 
 
 class GcodePlaySlider(Slider):
@@ -598,7 +606,9 @@ class GcodePlaySlider(Slider):
         released = super().on_touch_down(touch)
         if released and self.collide_point(*touch.pos):
             app = App.get_running_app()
-            app.root.gcode_viewer.set_pos_by_distance(self.value * app.root.gcode_viewer_distance / 1000)
+            widget_session(self).gcode_viewer.set_pos_by_distance(
+                self.value * widget_session(self).gcode_viewer_distance / 1000
+            )
 
             self._update_line_highlighting()  # Add line highlighting when slider is moved
             return True
@@ -610,7 +620,9 @@ class GcodePlaySlider(Slider):
         released = super().on_touch_move(touch)
         if self.collide_point(*touch.pos):
             app = App.get_running_app()
-            app.root.gcode_viewer.set_pos_by_distance(self.value * app.root.gcode_viewer_distance / 1000)
+            widget_session(self).gcode_viewer.set_pos_by_distance(
+                self.value * widget_session(self).gcode_viewer_distance / 1000
+            )
 
             self._update_line_highlighting()  # Add line highlighting when slider is moved
             return True
@@ -630,13 +642,13 @@ class GcodePlaySlider(Slider):
         """Actually perform the line highlighting update on the next frame"""
         self._pending_line_update = None
         app = App.get_running_app()
-        if hasattr(app.root, "gcode_viewer") and app.root.gcode_viewer:
+        if hasattr(widget_session(self), "gcode_viewer") and widget_session(self).gcode_viewer:
             # Get current position and line number from gcode viewer
-            current_pos = app.root.gcode_viewer.get_cur_pos_index()
+            current_pos = widget_session(self).gcode_viewer.get_cur_pos_index()
             if current_pos and len(current_pos) > 1:
                 line_number = current_pos[1]
-                if line_number > 0 and hasattr(app.root, "gcode_rv"):
-                    app.root.gcode_rv.set_selected_line(line_number)
+                if line_number > 0 and hasattr(widget_session(self), "gcode_rv"):
+                    widget_session(self).gcode_rv.set_selected_line(line_number)
 
     def on_value(self, instance, value):
         """Called when the slider value changes (both programmatically and manually)"""
@@ -696,7 +708,7 @@ class FloatBox(FloatLayout):
         if self.collide_point(*touch.pos) and not self._viewer_chrome_hit(touch):
             if ("button" in touch.profile and touch.button == "left") or not "button" in touch.profile:
                 if time.time() - self.touch_interval < MAX_TOUCH_INTERVAL:
-                    app.show_gcode_ctl_bar = not app.show_gcode_ctl_bar
+                    app.session.show_gcode_ctl_bar = not app.session.show_gcode_ctl_bar
 
 
 class BoxStencil(BoxLayout, StencilView):
@@ -1009,16 +1021,16 @@ class GCodeLineContextMenu(FloatLayout):
         """Enable resume at line checkbox and set the line number"""
         app = App.get_running_app()
 
-        app.root.coord_popup.cbx_startline.active = True
-        app.root.coord_popup.txt_startline.text = str(self.line_number)
+        widget_session(self).coord_popup.cbx_startline.active = True
+        widget_session(self).coord_popup.txt_startline.text = str(self.line_number)
         self.parent.remove_widget(self)
 
     def clear_resume_at_line(self):
         """Clear the resume at line setting"""
         app = App.get_running_app()
 
-        app.root.coord_popup.cbx_startline.active = False
-        app.root.coord_popup.txt_startline.text = ""
+        widget_session(self).coord_popup.cbx_startline.active = False
+        widget_session(self).coord_popup.txt_startline.text = ""
         self.parent.remove_widget(self)
 
     def dismiss(self):
@@ -1036,13 +1048,13 @@ class OriginPopup(ModalView):
         super().on_open()
         # Use the same logic as CoordPopup.load_origin_label to set offsets
         app = App.get_running_app()
-        if app.has_4axis:
+        if app.session.has_4axis:
             x = round(CNC.vars["wcox"] - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4)
             y = round(CNC.vars["wcoy"] - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4)
         else:
             laser_x = CNC.vars["laser_module_offset_x"] if CNC.vars["lasermode"] else 0.0
             laser_y = CNC.vars["laser_module_offset_y"] if CNC.vars["lasermode"] else 0.0
-            if self.coord_popup.config["origin"]["anchor"] == 2 and app.has_anchor2:
+            if self.coord_popup.config["origin"]["anchor"] == 2 and app.session.has_anchor2:
                 x = round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4)
                 y = round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4)
             elif self.coord_popup.config["origin"]["anchor"] == 1:
@@ -1058,7 +1070,7 @@ class OriginPopup(ModalView):
 
     def selected_anchor(self):
         app = App.get_running_app()
-        if self.cbx_anchor2.active and app.has_anchor2:
+        if self.cbx_anchor2.active and app.session.has_anchor2:
             return 2
         if self.cbx_4axis_origin.active:
             return 3
@@ -1071,7 +1083,7 @@ class OriginPopup(ModalView):
         app = App.get_running_app()
         x = 0
         y = 0
-        if app.has_4axis:
+        if app.session.has_4axis:
             x = round(CNC.vars["wcox"] - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4)
             y = round(CNC.vars["wcoy"] - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4)
         else:
@@ -1080,7 +1092,7 @@ class OriginPopup(ModalView):
             if self.cbx_anchor1.active:
                 x = round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"], 4)
                 y = round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"], 4)
-            elif self.cbx_anchor2.active and app.has_anchor2:
+            elif self.cbx_anchor2.active and app.session.has_anchor2:
                 x = round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4)
                 y = round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4)
             elif self.cbx_current_position.active:
@@ -1138,7 +1150,7 @@ class OriginPopup(ModalView):
 
                 if hasattr(current_tab, "text") and "XYZ Probe" in current_tab.text:
                     # Handle XYZ Probe tab
-                    app.root.controller.xyzProbe(
+                    widget_session(self).controller.xyzProbe(
                         float(self.ids.txt_probe_height.text), float(self.ids.txt_tool_diameter.text)
                     )
                     self.dismiss()
@@ -1148,10 +1160,10 @@ class OriginPopup(ModalView):
             self.coord_popup.set_config("origin", "anchor", self.selected_anchor())
             self.coord_popup.set_config("origin", "x_offset", float(self.ids.txt_x_offset.text))
             self.coord_popup.set_config("origin", "y_offset", float(self.ids.txt_y_offset.text))
-            app.root.set_work_origin()
+            widget_session(self).set_work_origin()
             self.dismiss()
         else:
-            Clock.schedule_once(partial(app.root.show_message_popup, error_message, False), 0)
+            Clock.schedule_once(partial(widget_session(self).show_message_popup, error_message, False), 0)
 
 
 class ZProbePopup(ModalView):
@@ -1183,7 +1195,7 @@ class ZProbePopup(ModalView):
             y_offset = float(self.ids.txt_y_offset.text)
             if not save_zprobe_settings(origin, x_offset, y_offset):
                 app = App.get_running_app()
-                app.root.show_message_popup(
+                widget_session(self).show_message_popup(
                     tr._("Unable to save Auto Z Probe settings. Check configuration file permissions and try again."),
                     False,
                 )
@@ -1195,7 +1207,7 @@ class ZProbePopup(ModalView):
             self.dismiss()
         else:
             app = App.get_running_app()
-            Clock.schedule_once(partial(app.root.show_message_popup, error_message, False), 0)
+            Clock.schedule_once(partial(widget_session(self).show_message_popup, error_message, False), 0)
 
 
 class XYZProbePopup(ModalView):
@@ -1225,11 +1237,13 @@ class XYZProbePopup(ModalView):
             logger.debug(
                 f"XYZProbePopup.on_ok_pressed: probe height={self.ids.txt_probe_height.text}, tool diameter={self.ids.txt_tool_diameter.text}"
             )
-            app.root.controller.xyzProbe(float(self.ids.txt_probe_height.text), float(self.ids.txt_tool_diameter.text))
+            widget_session(self).controller.xyzProbe(
+                float(self.ids.txt_probe_height.text), float(self.ids.txt_tool_diameter.text)
+            )
             self.dismiss()
         else:
             app = App.get_running_app()
-            Clock.schedule_once(partial(app.root.show_message_popup, error_message, False), 0)
+            Clock.schedule_once(partial(widget_session(self).show_message_popup, error_message, False), 0)
 
 
 class LanguagePopup(ModalView):
@@ -1355,11 +1369,13 @@ class AutoLevelPopup(ModalView):
             self.coord_popup.load_leveling_label()
             if self.execute:
                 app = App.get_running_app()
-                app.root.execute_autolevel(int(self.ids.sp_x_points.text), int(self.ids.sp_y_points.text), False)
+                widget_session(self).execute_autolevel(
+                    int(self.ids.sp_x_points.text), int(self.ids.sp_y_points.text), False
+                )
             self.dismiss()
         else:
             app = App.get_running_app()
-            Clock.schedule_once(partial(app.root.show_message_popup, error_message, False), 0)
+            Clock.schedule_once(partial(widget_session(self).show_message_popup, error_message, False), 0)
 
 
 class DiagnosePopup(ModalView):
@@ -1449,7 +1465,7 @@ class ConfigPopup(ModalView):
 
     def on_dismiss(self):
         app = App.get_running_app()
-        makera = app.root
+        makera = widget_session(self)
         has_pending = bool(makera.controller_setting_change_list or makera.setting_change_list)
         if has_pending:
             makera.confirm_popup.lb_title.text = tr._("Unapplied Changes")
@@ -1479,7 +1495,7 @@ class ConfigPopup(ModalView):
                     config.set(widget.section, widget.key, widget.value)
         if changed:
             config_write_many(changed)
-        app.root.apply_setting_changes()
+        widget_session(self).apply_setting_changes()
         for widget in self._all_setting_items():
             finish = getattr(widget, "finish_apply", None)
             if finish is not None:
@@ -1494,7 +1510,7 @@ class ConfigPopup(ModalView):
 
     def _discard_and_close(self):
         app = App.get_running_app()
-        makera = app.root
+        makera = widget_session(self)
         makera.config_loading = True
         for widget in self._all_setting_items():
             original = self._widget_snapshot.get((widget.section, widget.key))
@@ -1685,7 +1701,7 @@ class WCSSettingsPopup(ModalView):
             self.controller.executeCommand(wcs)
 
             # done if community firmware
-            if self.controller.is_community_firmware and CNC.can_rotate_wcs:
+            if self.controller.is_community_firmware and CNC.vars.get("can_rotate_wcs", False):
                 return
 
             # Update the active coordinate system index
@@ -1702,7 +1718,7 @@ class WCSSettingsPopup(ModalView):
         """Update UI elements based on firmware type"""
         try:
             app = App.get_running_app()
-            is_community = app.is_community_firmware
+            is_community = app.session.is_community_firmware
 
             # Update all text inputs
             for wcs in self.wcs_names:
@@ -1712,7 +1728,7 @@ class WCSSettingsPopup(ModalView):
                     if hasattr(self.ids, input_id):
                         text_input = getattr(self.ids, input_id)
                         if axis == "r":
-                            text_input.disabled = not is_community or not CNC.can_rotate_wcs
+                            text_input.disabled = not is_community or not CNC.vars.get("can_rotate_wcs", False)
                         else:
                             text_input.disabled = not is_community
 
@@ -1788,11 +1804,11 @@ class SetRotationPopup(ModalView):
         is_valid, error_message = self.validate_inputs()
         if is_valid:
             app = App.get_running_app()
-            app.root.controller.setRotation(float(self.ids.txt_rotation.text))
+            widget_session(self).controller.setRotation(float(self.ids.txt_rotation.text))
             self.dismiss()
         else:
             app = App.get_running_app()
-            Clock.schedule_once(partial(app.root.show_message_popup, error_message, False), 0)
+            Clock.schedule_once(partial(widget_session(self).show_message_popup, error_message, False), 0)
 
     def on_open(self):
         """Set the default rotation value when popup opens"""
@@ -1913,22 +1929,22 @@ class CoordinateSystemDropDown(ToolTipDropDown):
         self.opened = False
 
     def update_ui(self):
-        if not CNC.can_rotate_wcs:
+        if not CNC.vars.get("can_rotate_wcs", False):
             self.ids.set_rotation_popup_button.disabled = True
 
 
 class FuncDropDown(ToolTipDropDown):
     def on_kv_post(self, _base_widget):
-        app = App.get_running_app()
-        if app is not None:
-            app.bind(model=self._sync_pair_probe)
+        machine = visible_machine(App.get_running_app())
+        if machine is not None and hasattr(machine, "model"):
+            machine.bind(model=self._sync_pair_probe)
         self._pair_probe = hold_menu_button(self.container, self.ids.get("pair_probe"))
         self._stop_menu_group = watch_theme(self._apply_menu_grouping)
         self._sync_pair_probe()
 
     def _sync_pair_probe(self, *_args):
         app = App.get_running_app()
-        show = app is not None and app.model == "C1"
+        show = app is not None and app.session.model == "C1"
         sync_optional_menu_item(self.container, self._pair_probe, show)
         self._apply_menu_grouping()
 
@@ -2140,7 +2156,7 @@ class CNCWorkspace(Widget):
             app = App.get_running_app()
             if self.bg_image == "" or self.bg_image == "None":
                 Color(*map_bg)
-                if not app.has_4axis:
+                if not app.session.has_4axis:
                     # anchor1
                     if self.config["origin"]["anchor"] == 1:
                         Color(*map_anchor_active)
@@ -2153,7 +2169,7 @@ class CNCWorkspace(Widget):
                         pos=(self.x, self.y), size=(CNC.vars["anchor_width"] * zoom, CNC.vars["anchor_length"] * zoom)
                     )
 
-                    if app.has_anchor2:
+                    if app.session.has_anchor2:
                         if self.config["origin"]["anchor"] == 2:
                             Color(*map_anchor_active)
                         else:
@@ -2228,7 +2244,7 @@ class CNCWorkspace(Widget):
             Color(*theme.map_work_area)
             PushMatrix()
             Translate(self.x + origin_x * zoom, self.y + origin_y * zoom)
-            if not app.has_4axis:
+            if not app.session.has_4axis:
                 Rotate(angle=CNC.vars["rotation_angle"])  # Use degrees directly
             Line(
                 width=(2 if self.config["margin"]["active"] else 1),
@@ -2245,7 +2261,7 @@ class CNCWorkspace(Widget):
             if self.config["zprobe"]["active"]:
                 Color(*theme.map_zprobe)
                 PushMatrix()
-                if app.has_4axis:
+                if app.session.has_4axis:
                     Translate(self.x, self.y)
                     # a axis home enabled
                     if CNC.vars["FuncSetting"] & 1:
@@ -2271,7 +2287,7 @@ class CNCWorkspace(Widget):
                 Color(*theme.map_leveling)
                 PushMatrix()
                 Translate(self.x + origin_x * zoom, self.y + origin_y * zoom)
-                if not app.has_4axis:
+                if not app.session.has_4axis:
                     Rotate(angle=CNC.vars["rotation_angle"])
                 for x in Utils.xfrange(
                     self.config["leveling"]["xn_offset"],
@@ -2345,8 +2361,8 @@ class SelectableLabel(RecycleDataViewBehavior, Label):
             if touch.is_double_tap:
                 app = App.get_running_app()
                 line = getattr(self, "plain_text", None) or self.text
-                app.root.manual_cmd.text = line.strip()
-                Clock.schedule_once(app.root.refocus_cmd)
+                widget_session(self).manual_cmd.text = line.strip()
+                Clock.schedule_once(widget_session(self).refocus_cmd)
             return self.parent.select_with_touch(self.index, touch)
 
     def on_touch_up(self, touch):
@@ -2371,18 +2387,18 @@ class SelectableLabel(RecycleDataViewBehavior, Label):
         app = App.get_running_app()
 
         # Check if a context menu is already open and dismiss it
-        for child in app.root.children:
+        for child in widget_session(self).children:
             if isinstance(child, GCodeLineContextMenu):
                 child.dismiss()
 
-        current_page = app.curr_page
+        current_page = app.session.curr_page
         actual_line_number = (current_page - 1) * MAX_LOAD_LINES + self.index + 1
 
         # Create and show the context menu
         context_menu = GCodeLineContextMenu(actual_line_number)
 
         # Add to the main window first so it gets properly sized
-        app.root.add_widget(context_menu)
+        widget_session(self).add_widget(context_menu)
 
         self._position_context_menu(context_menu, pos)
 
@@ -2487,8 +2503,8 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
         # Unbind previous resume-line updates when recycled
         if self._resume_bind_uids:
             app = App.get_running_app()
-            if hasattr(app.root, "coord_popup") and app.root.coord_popup:
-                cp = app.root.coord_popup
+            if hasattr(widget_session(self), "coord_popup") and widget_session(self).coord_popup:
+                cp = widget_session(self).coord_popup
                 if hasattr(cp, "txt_startline") and cp.txt_startline and self._resume_bind_uids[0]:
                     cp.txt_startline.unbind_uid("text", self._resume_bind_uids[0])
                 if hasattr(cp, "cbx_startline") and cp.cbx_startline and self._resume_bind_uids[1]:
@@ -2499,8 +2515,8 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
         # Bind so flag updates when user changes resume line in popup
         app = App.get_running_app()
         txt_uid = cbx_uid = None
-        if hasattr(app.root, "coord_popup") and app.root.coord_popup:
-            cp = app.root.coord_popup
+        if hasattr(widget_session(self), "coord_popup") and widget_session(self).coord_popup:
+            cp = widget_session(self).coord_popup
             if hasattr(cp, "txt_startline") and cp.txt_startline:
                 txt_uid = cp.txt_startline.fbind("text", self._update_is_resume_line)
             if hasattr(cp, "cbx_startline") and cp.cbx_startline:
@@ -2509,10 +2525,10 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
 
     def _update_is_resume_line(self, *args):
         app = App.get_running_app()
-        if not hasattr(app.root, "coord_popup") or not app.root.coord_popup:
+        if not hasattr(widget_session(self), "coord_popup") or not widget_session(self).coord_popup:
             self.is_resume_line = False
             return
-        cp = app.root.coord_popup
+        cp = widget_session(self).coord_popup
         if (
             not hasattr(cp, "cbx_startline")
             or not cp.cbx_startline
@@ -2539,8 +2555,8 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
                 return True
             if touch.is_double_tap:
                 app = App.get_running_app()
-                app.root.manual_cmd.text = self.text.strip()
-                Clock.schedule_once(app.root.refocus_cmd)
+                widget_session(self).manual_cmd.text = self.text.strip()
+                Clock.schedule_once(widget_session(self).refocus_cmd)
             return self.parent.select_with_touch(self.index, touch)
 
     def on_touch_up(self, touch):
@@ -2558,13 +2574,13 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
     def _show_context_menu(self, pos):
         hide_gcode_explain()
         app = App.get_running_app()
-        for child in app.root.children:
+        for child in widget_session(self).children:
             if isinstance(child, GCodeLineContextMenu):
                 child.dismiss()
-        current_page = app.curr_page
+        current_page = app.session.curr_page
         actual_line_number = (current_page - 1) * MAX_LOAD_LINES + self.index + 1
         context_menu = GCodeLineContextMenu(actual_line_number)
-        app.root.add_widget(context_menu)
+        widget_session(self).add_widget(context_menu)
         self._position_context_menu(context_menu, pos)
 
     def _position_context_menu(self, context_menu, pos):
@@ -2590,25 +2606,27 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
 
     def _update_3d_viewer_and_slider(self, selected_index=None):
         app = App.get_running_app()
-        if hasattr(app.root, "gcode_viewer") and app.root.gcode_viewer:
-            gcode_viewer = app.root.gcode_viewer
+        if hasattr(widget_session(self), "gcode_viewer") and widget_session(self).gcode_viewer:
+            gcode_viewer = widget_session(self).gcode_viewer
             if not hasattr(gcode_viewer, "raw_linenumbers") or not gcode_viewer.raw_linenumbers:
                 return
             if not hasattr(gcode_viewer, "lengths") or not gcode_viewer.lengths:
                 return
             index = selected_index if selected_index is not None else self.index
-            current_page = app.curr_page
+            current_page = app.session.curr_page
             actual_line_number = (current_page - 1) * MAX_LOAD_LINES + index + 1
-            app.root._skip_next_set_selected_line_from_callback = True
+            widget_session(self)._skip_next_set_selected_line_from_callback = True
             try:
-                app.root.gcode_viewer.set_distance_by_lineidx(actual_line_number, 0.5)
+                widget_session(self).gcode_viewer.set_distance_by_lineidx(actual_line_number, 0.5)
             except (IndexError, AttributeError):
                 pass
-            if hasattr(app.root, "gcode_play_slider") and app.root.gcode_play_slider:
-                distance = app.root.gcode_viewer.get_distance_by_lineidx(actual_line_number, 0.5)
-                total = app.root.gcode_viewer_distance
+            if hasattr(widget_session(self), "gcode_play_slider") and widget_session(self).gcode_play_slider:
+                distance = widget_session(self).gcode_viewer.get_distance_by_lineidx(actual_line_number, 0.5)
+                total = widget_session(self).gcode_viewer_distance
                 slider_value = (distance * 1000.0 / total) if total else 0.0
-                Clock.schedule_once(lambda dt: setattr(app.root.gcode_play_slider, "value", slider_value), 0)
+                Clock.schedule_once(
+                    lambda dt: setattr(widget_session(self).gcode_play_slider, "value", slider_value), 0
+                )
 
     def on_keyboard_down(self, instance, keyboard, keycode, text, modifiers):
         mod = "ctrl" if sys.platform == "win32" else "meta"
@@ -2644,8 +2662,8 @@ class GCodeRV(RecycleView):
     def set_selected_line(self, line):
         app = App.get_running_app()
         aiming_page = int(line / MAX_LOAD_LINES) + (0 if line % MAX_LOAD_LINES == 0 else 1)
-        if aiming_page != app.curr_page:
-            app.root.load_page(aiming_page)
+        if aiming_page != app.session.curr_page:
+            widget_session(self).load_page(aiming_page)
         line = line % MAX_LOAD_LINES
         if self.data_length > 0 and line < self.data_length:
             page_lines = len(self.view_adapter.views)
@@ -2911,12 +2929,68 @@ class Makera(RelativeLayout):
     _selected_file_machine_key = None
     _last_loaded_file_key = None  # used to track if a different file is selected
 
-    def __init__(self, ctl_version):
+    # Machine state lives here. Kv follows app.session, which points at the visible one.
+    state = StringProperty(NOT_CONNECTED)
+    playing = BooleanProperty(False)
+    spindle_or_laser_is_on = BooleanProperty(False)
+    jog_controls_enabled = BooleanProperty(False)
+    has_4axis = BooleanProperty(False)
+    has_off_axis_y = BooleanProperty(False)
+    has_atc = BooleanProperty(False)
+    has_anchor2 = BooleanProperty(True)
+    lasering = BooleanProperty(False)
+    show_gcode_ctl_bar = BooleanProperty(False)
+    fw_has_update = BooleanProperty(False)
+    selected_local_filename = StringProperty("")
+    selected_remote_filename = StringProperty("")
+    tool = NumericProperty(-1)
+    curr_page = NumericProperty(1)
+    total_pages = NumericProperty(1)
+    loading_page = BooleanProperty(False)
+    model = StringProperty("")
+    is_community_firmware = BooleanProperty(False)
+    supports_camera = BooleanProperty(False)
+    camera_streaming = BooleanProperty(False)
+    camera_reconnecting = BooleanProperty(False)
+    sd_videos_available = BooleanProperty(False)
+    timelapse_recording = BooleanProperty(False)
+    timelapse_status = BooleanProperty(False)
+    timelapse_status_text = StringProperty("")
+    camera_brightness = NumericProperty(ADJUST_DEFAULT)
+    camera_contrast = NumericProperty(ADJUST_DEFAULT)
+    camera_gamma = NumericProperty(ADJUST_DEFAULT)
+    camera_resolution = NumericProperty(DEFAULT_RESOLUTION)
+    supports_auto_ext_out = BooleanProperty(False)
+    fw_version_digitized = NumericProperty(0)
+    mdi_data = ListProperty([])
+    jog_mode_text = StringProperty(tr._("Jog Mode:Step"))
+    jog_speed_text = StringProperty(tr._("Jog Speed:Max"))
+    jog_keyboard_enable = StringProperty("normal")
+    jog_pendant_enable = StringProperty("normal")
+    jog_pendant_text = StringProperty(tr._("No Pendant"))
+
+    def __init__(self, ctl_version, connection_host=None, primary=True):
+        self.connection_host = connection_host
+        self.primary_session = primary
+        # Status popups belong to the tab on screen. State itself stays on this object.
+        self._foreground = primary or connection_host is None
+        self._cnc_vars = new_session_vars()
+        self.machine_model = ""
+        self._community_firmware = False
+        self._firmware_published = False
+        # Per connection. The class-level events would stop every session at once.
+        self.stop = threading.Event()
+        self.load_event = threading.Event()
+        bind_cnc_vars(self._cnc_vars)
+        app = App.get_running_app()
+        if app is not None and (primary or getattr(app, "session", None) is None):
+            app.session = self
         super().__init__()
         Window.bind(size=self._sync_control_layout)
         self._sync_control_layout()
 
-        Window.bind(on_request_close=self.on_request_close)
+        if connection_host is None:
+            Window.bind(on_request_close=self.on_request_close)
 
         self.temp_dir = tempfile.mkdtemp()
         self.ctl_version = ctl_version
@@ -2935,6 +3009,8 @@ class Makera(RelativeLayout):
         self.controller = Controller(
             self.cnc, self.execCallback, Config.getboolean("carvera", "log_sent_receive", fallback=False)
         )
+        self.controller._cnc_vars = self._cnc_vars
+        self.controller.session = self
         # Set up reconnection callbacks
         self.controller.set_reconnection_callbacks(
             self.attempt_reconnect, self.on_reconnect_failed, self.on_reconnect_success
@@ -3086,7 +3162,7 @@ class Makera(RelativeLayout):
         self.ids.float_layout.bind(pos=self._update_dock_toggle_buttons, size=self._update_dock_toggle_buttons)
         self.ids.bottom_dock_body.bind(width=self._update_graph_pane_max_size)
         self.bind(camera_pane_open=self._update_dock_toggle_buttons, graph_pane_open=self._update_dock_toggle_buttons)
-        App.get_running_app().bind(supports_camera=self._update_dock_toggle_buttons)
+        self.bind(supports_camera=self._update_dock_toggle_buttons)
         self.ids.bottom_dock.collapse()
         Clock.schedule_once(lambda dt: self._update_dock_toggle_buttons(), 0)
 
@@ -3112,14 +3188,23 @@ class Makera(RelativeLayout):
         self.machine_config_data_model = None
         self.machine_settings_model = None
         self.controller_setting_change_list = {}
-        self.load_controller_config()
-        self.load_theme_config()
-        self.load_keyboard_shortcuts_config()
-        self.load_gcode_viewer_config()
-        self.load_file_browser_config()
-        self.load_pendant_config()
+        self._app_settings_loaded = False
+        # Settings panels are shared configuration. Building them again for every
+        # extra connection freezes the window, so only the first one does it now.
+        if primary:
+            self._load_app_settings_panels()
+        else:
+            self._update_macro_button_text()
+        _open_config = self.config_popup.open
+
+        def open_config(*args, **kwargs):
+            self._load_app_settings_panels()
+            return _open_config(*args, **kwargs)
+
+        self.config_popup.open = open_config
         self.shortcut_manager = ShortcutManager(self)
-        self.shortcut_manager.install()
+        if primary:
+            self.shortcut_manager.install()
 
         self.usb_event = lambda instance, device_path: self.openUSB(device_path)
         self.wifi_event = lambda instance, x: self.openWIFI(x)
@@ -3158,9 +3243,10 @@ class Makera(RelativeLayout):
 
         self._bind_jog_control_deps()
 
-        # Setup pendant
+        # Setup pendant. A background connection takes the pendant when its tab is shown.
         self.refresh_pendant_settings()
-        self.setup_pendant()
+        if primary:
+            self.setup_pendant()
 
         if Config.has_option("carvera", "tooltip_delay"):
             delay_value = Config.getfloat("carvera", "tooltip_delay")
@@ -3191,15 +3277,17 @@ class Makera(RelativeLayout):
             self.has_onscreen_keyboard = True
 
         #
-        threading.Thread(target=self.monitorSerial).start()
+        threading.Thread(target=self.monitorSerial, daemon=True).start()
 
         # Auto-connect on startup only when auto-reconnect is enabled.
-        if Config.getboolean("carvera", "auto_reconnect_enabled", fallback=True):
+        # Extra connections are opened by the user, not by another startup reconnect.
+        if primary and Config.getboolean("carvera", "auto_reconnect_enabled", fallback=True):
             Clock.schedule_once(lambda dt: self.reconnect_last_connection(quiet=True, for_app_launch=True))
 
         self._suppress_reconnect_popup = False
         self.tutorial = Tutorial(self)
-        self.tutorial.schedule_if_needed()
+        if primary:
+            self.tutorial.schedule_if_needed()
 
     def _sync_control_layout(self, *_args):
         """Stack the jog pads above the actions when the window is narrow.
@@ -3265,7 +3353,7 @@ class Makera(RelativeLayout):
         if app is None:
             return
         if getattr(self, "lines", None) and hasattr(self, "gcode_rv") and self.gcode_rv.data:
-            self.load_page(app.curr_page)
+            self.load_page(self.curr_page)
         manual = getattr(self, "manual_rv", None)
         if manual is not None and manual.data:
             manual.data = [self._format_mdi_entry(entry) for entry in manual.data]
@@ -3274,24 +3362,34 @@ class Makera(RelativeLayout):
             editor_popup.refresh_highlighting()
 
     def on_request_close(self, *args):
+        self.shutdown_session(save_window=True)
+        return False  # Allow the window to close
+
+    def shutdown_session(self, save_window=True):
+        """Close this connection and release the resources it owns."""
         stop_syntax = getattr(self, "_stop_syntax_theme", None)
         if stop_syntax is not None:
             stop_syntax()
             self._stop_syntax_theme = None
-        # Cleanup the temporary directory when the app is closed
         shortcut_manager = getattr(self, "shortcut_manager", None)
         if shortcut_manager is not None:
             shortcut_manager.uninstall()
 
-        try:
-            shutil.rmtree(self.temp_dir)
-        except Exception as e:
-            logger.error(f"Error cleaning up temporary directory: {e}")
+        temp_dir = getattr(self, "temp_dir", None)
+        if temp_dir:
+            try:
+                shutil.rmtree(temp_dir)
+            except Exception as e:
+                logger.error(f"Error cleaning up temporary directory: {e}")
+            self.temp_dir = None
 
-        try:
-            self.pendant.close()
-        except Exception as e:
-            logger.error(f"Error closing pendant: {e}")
+        pendant = getattr(self, "pendant", None)
+        if pendant is not None:
+            try:
+                pendant.close()
+            except Exception as e:
+                logger.error(f"Error closing pendant: {e}")
+            self.pendant = None
 
         try:
             if getattr(self, "controller", None) is not None:
@@ -3299,6 +3397,14 @@ class Makera(RelativeLayout):
         except Exception as e:
             logger.error(f"Error closing machine connection: {e}")
 
+        self.stop_run()
+        for callback_name in ("blink_state", "switch_status", "check_model_metadata"):
+            callback = getattr(self, callback_name, None)
+            if callback is not None:
+                Clock.unschedule(callback)
+
+        if not save_window:
+            return
         # Save the last window size.
         # Seems that kivvy uses the window size before dpi scaling in the config,
         # but after dp scaling in Window.size
@@ -3310,7 +3416,17 @@ class Makera(RelativeLayout):
                 }
             }
         )
-        return False  # Allow the window to close
+
+    def _load_app_settings_panels(self):
+        if self._app_settings_loaded:
+            return
+        self._app_settings_loaded = True
+        self.load_controller_config()
+        self.load_theme_config()
+        self.load_keyboard_shortcuts_config()
+        self.load_gcode_viewer_config()
+        self.load_file_browser_config()
+        self.load_pendant_config()
 
     def load_controller_config(self):
         config_def_file = os.path.join(os.path.dirname(__file__), "controller_config.json")
@@ -3495,8 +3611,7 @@ class Makera(RelativeLayout):
         self.tutorial.open_from_menu()
 
     def open_file_browser(self):
-        app = App.get_running_app()
-        unavailable = app.state not in ("Idle", NOT_CONNECTED) and not app.playing
+        unavailable = self.state not in ("Idle", NOT_CONNECTED) and not self.playing
         if unavailable or self._is_popup_open():
             return False
         self.file_popup.open_for_jobs()
@@ -3504,8 +3619,7 @@ class Makera(RelativeLayout):
 
     def open_videos_browser(self):
         """Open the file browser on the machine Videos folder."""
-        app = App.get_running_app()
-        unavailable = app.state not in ("Idle", NOT_CONNECTED) and not app.playing
+        unavailable = self.state not in ("Idle", NOT_CONNECTED) and not self.playing
         if unavailable or self._is_popup_open() or not self.sd_videos_available:
             return False
         self.file_popup.open_for_videos()
@@ -3526,13 +3640,14 @@ class Makera(RelativeLayout):
         self.manual_cmd.focus = False
 
     def can_send_mdi_command(self):
-        app = App.get_running_app()
-        return app.state in ("Idle", "Pause") or str(self.allow_mdi_while_machine_running).lower() in ("1", "true")
+        return self.state in ("Idle", "Pause") or str(self.allow_mdi_while_machine_running).lower() in ("1", "true")
 
     def can_open_start_job_popup(self):
-        app = App.get_running_app()
         return (
-            app.state == "Idle" and bool(app.selected_remote_filename) and not app.playing and not self._is_popup_open()
+            self.state == "Idle"
+            and bool(self.selected_remote_filename)
+            and not self.playing
+            and not self._is_popup_open()
         )
 
     def open_start_job_popup(self):
@@ -3545,7 +3660,7 @@ class Makera(RelativeLayout):
 
     def handle_start_file_action(self):
         app = App.get_running_app()
-        if app.state == "Pause":
+        if self.state == "Pause":
             self.controller.resumeCommand()
         else:
             self.open_start_job_popup()
@@ -3586,7 +3701,7 @@ class Makera(RelativeLayout):
 
     def open_cmm_workbench_popup(self):
         app = App.get_running_app()
-        if not app.is_community_firmware:
+        if not self.is_community_firmware:
             self.show_message_popup(
                 tr._("CMM Workbench requires the Community firmware."),
                 False,
@@ -3602,7 +3717,7 @@ class Makera(RelativeLayout):
 
     def open_facing_popup(self):
         app = App.get_running_app()
-        if not app.is_community_firmware:
+        if not self.is_community_firmware:
             self.show_message_popup(tr._("Facing wizard requires the Community firmware."), False)
             return
         self._pre_modal_keyboard_jog = self.keyboard_jog_control
@@ -3613,8 +3728,8 @@ class Makera(RelativeLayout):
         self._pre_modal_keyboard_jog = self.keyboard_jog_control
         self.toggle_keyboard_jog_control(True)
         popup = self.stock_settings_popup
-        popup.rotary_mode = bool(App.get_running_app().has_4axis)
-        popup.has_off_axis_y = bool(App.get_running_app().has_off_axis_y)
+        popup.rotary_mode = bool(self.has_4axis)
+        popup.has_off_axis_y = bool(self.has_off_axis_y)
         popup.open()
 
     def open_file_sim_info_popup(self):
@@ -3631,10 +3746,11 @@ class Makera(RelativeLayout):
         """Push the saved bed for the current machine into the 3D viewer."""
         if self.gcode_viewer is None:
             return False
-        app = App.get_running_app()
-        model = (getattr(app, "model", "") or "").strip() if app is not None else ""
-        file_loaded = bool(app is not None and (app.selected_remote_filename or app.selected_local_filename))
-        connected = app is not None and app.state != NOT_CONNECTED and is_known_machine(model)
+        model = (getattr(self, "model", "") or "").strip()
+        file_loaded = bool(
+            getattr(self, "selected_remote_filename", "") or getattr(self, "selected_local_filename", "")
+        )
+        connected = getattr(self, "state", NOT_CONNECTED) != NOT_CONNECTED and is_known_machine(model)
 
         # Only show the bed if there is a file loaded for the current machine
         file_for_this_machine = (
@@ -3774,14 +3890,14 @@ class Makera(RelativeLayout):
 
     def open_adv_calibrate_popup(self):
         app = App.get_running_app()
-        if not app.is_community_firmware:
+        if not self.is_community_firmware:
             self.show_message_popup(tr._("Adv Calibrate requires the Community firmware."), False)
             return
         self.adv_calibrate_popup.open()
 
     def open_tool_comp_popup(self):
         app = App.get_running_app()
-        if not app.is_community_firmware:
+        if not self.is_community_firmware:
             self.show_message_popup(tr._("Cutter compensation requires the Community firmware."), False)
             return
         self.tool_comp_popup.open()
@@ -3861,10 +3977,10 @@ class Makera(RelativeLayout):
         if app is not None:
             if self._update_snapshot is None:
                 app.ctl_has_update = False
-                app.fw_has_update = False
+                self.fw_has_update = False
             else:
                 app.ctl_has_update = self._update_snapshot.controller.update_available
-                app.fw_has_update = self._update_snapshot.firmware.update_available
+                self.fw_has_update = self._update_snapshot.firmware.update_available
         self.upgrade_popup.apply_snapshot(self._update_snapshot, checking=False, error=error)
 
     def _refresh_firmware_update_state(self):
@@ -3971,7 +4087,7 @@ class Makera(RelativeLayout):
         app = App.get_running_app()
         filename = ""
         if app is not None:
-            filename = app.selected_remote_filename or app.selected_local_filename or ""
+            filename = self.selected_remote_filename or self.selected_local_filename or ""
 
         env = os.environ.copy()
         env["CARVERA_PLAYBACK_EVENT"] = event
@@ -4027,7 +4143,7 @@ class Makera(RelativeLayout):
             return
         app = App.get_running_app()
 
-        if app.has_4axis:
+        if self.has_4axis:
             self.controller.wcsClearRotation()
 
         goto_origin = False
@@ -4035,7 +4151,7 @@ class Makera(RelativeLayout):
         apply_zprobe = self.coord_config["zprobe"]["active"]
         apply_leveling = self.coord_config["leveling"]["active"]
         # set goto path origin flag if no ATC and not in path area
-        if app.has_4axis:
+        if self.has_4axis:
             goto_origin = True
         elif not apply_margin and not apply_zprobe and not apply_leveling:
             if (
@@ -4053,7 +4169,7 @@ class Makera(RelativeLayout):
         if self.coord_config["zprobe"]["origin"] == 1:
             zprobe_offset_x = zprobe_offset_x - CNC.vars["xmin"]
             zprobe_offset_y = zprobe_offset_y - CNC.vars["ymin"]
-        if app.has_4axis:
+        if self.has_4axis:
             zprobe_abs = True
 
         self.controller.autoCommand(
@@ -4086,8 +4202,8 @@ class Makera(RelativeLayout):
         origin_x = self.coord_config["origin"]["x_offset"]
         origin_y = self.coord_config["origin"]["y_offset"]
         app = App.get_running_app()
-        if not app.has_4axis:
-            if self.coord_config["origin"]["anchor"] == 2 and app.has_anchor2:
+        if not self.has_4axis:
+            if self.coord_config["origin"]["anchor"] == 2 and self.has_anchor2:
                 origin_x += CNC.vars["anchor1_x"] + CNC.vars["anchor2_offset_x"]
                 origin_y += CNC.vars["anchor1_y"] + CNC.vars["anchor2_offset_y"]
             elif self.coord_config["origin"]["anchor"] == 4:
@@ -4159,7 +4275,11 @@ class Makera(RelativeLayout):
             # Don't treat a temporary baud-switch pause as a dead connection.
             self.heartbeat_time = time.time()
             return
-        if getattr(self.controller, "_connecting", False) or getattr(self, "_usb_connect_in_progress", False):
+        if (
+            getattr(self.controller, "_connecting", False)
+            or getattr(self, "_usb_connect_in_progress", False)
+            or getattr(self, "_wifi_connect_in_progress", False)
+        ):
             # Open + protocol probe run off the UI thread; stream is unset until ready.
             self.heartbeat_time = time.time()
             return
@@ -4178,8 +4298,9 @@ class Makera(RelativeLayout):
                 logger.warning("Machine status response delayed — waiting on comms")
                 self.comms_waiting = 1
                 self.status_data_view.main_text = tr._("Waiting on Comms")
-                if app is not None and app.playing:
+                if app is not None and self.playing and getattr(self, "_foreground", True):
                     # Park remaining so the stall is not subtracted when replies resume.
+                    # self.playing belongs to the visible tab, so a hidden connection ignores it.
                     self._remaining_anchor_sec = self._current_remaining_sec()
                     self._remaining_anchor_time = time.time()
 
@@ -4202,8 +4323,8 @@ class Makera(RelativeLayout):
         if self.controller.stream is None:
             return
 
-        # Check if model has been set and if not, query for it
-        if not app.model or app.model == "":
+        # Each connection remembers its own model. self.model follows the visible tab.
+        if not getattr(self, "machine_model", ""):
             self.controller.queryModel()
 
         # Check if version has been set and if not, query for it
@@ -4242,6 +4363,9 @@ class Makera(RelativeLayout):
             self.comports_drop_down.add_widget(btn)
         self.comports_drop_down.unbind(on_select=self.usb_event)
         self.comports_drop_down.bind(on_select=self.usb_event)
+        host = getattr(self, "connection_host", None)
+        if host is not None:
+            host.prepare_spare()
         self.comports_drop_down.open(button)
 
     def manually_input_usb_device(self):
@@ -4370,7 +4494,7 @@ class Makera(RelativeLayout):
     def probe_sd_videos_dir(self):
         """List /sd once it is idle, so Videos can be offered if that folder exists."""
         app = App.get_running_app()
-        if app is None or app.state != "Idle":
+        if app is None or self.state != "Idle":
             return
         if self.sd_videos_available or self.backing_up_config or self.downloading_config:
             return
@@ -4405,7 +4529,7 @@ class Makera(RelativeLayout):
         self.sd_videos_available = listing_has_directory(file_list, "videos")
         app = App.get_running_app()
         if app is not None:
-            app.sd_videos_available = self.sd_videos_available
+            self.sd_videos_available = self.sd_videos_available
 
     # -----------------------------------------------------------------------
     def _remember_connection_method(self, method):
@@ -4534,7 +4658,7 @@ class Makera(RelativeLayout):
         """Called when all reconnection attempts have failed"""
         # Only show the message if we're actually disconnected and not in the process of connecting
         app = App.get_running_app()
-        if app and app.state == NOT_CONNECTED and self.controller.stream is None:
+        if app and self.state == NOT_CONNECTED and self.controller.stream is None:
             Clock.schedule_once(
                 partial(self.show_message_popup, tr._("Auto-reconnection failed. Please connect manually."), False), 0
             )
@@ -4555,6 +4679,9 @@ class Makera(RelativeLayout):
         self.wifi_conn_drop_down.add_widget(btn)
         self.wifi_conn_drop_down.open(button)
         self.machine_detector.query_for_machines()
+        host = getattr(self, "connection_host", None)
+        if host is not None:
+            host.prepare_spare()
         Clock.schedule_interval(self.load_machine_list, 0.1)
 
     def load_machine_list(self, *args):
@@ -4601,6 +4728,9 @@ class Makera(RelativeLayout):
         self.input_popup.open(self)
         self.wifi_conn_drop_down.dismiss()
         self.status_drop_down.dismiss()
+        host = getattr(self, "connection_host", None)
+        if host is not None:
+            host.prepare_spare()
 
     def manually_open_wifi(self):
         ip = self.input_popup.txt_content.text.strip()
@@ -4608,6 +4738,9 @@ class Makera(RelativeLayout):
         if not ip:
             return False
         self.store_machine_address(ip)
+        host = getattr(self, "connection_host", None)
+        if host is not None:
+            host.prepare_spare()
         self.openWIFI(ip)
 
     def store_machine_address(self, address):
@@ -4644,6 +4777,7 @@ class Makera(RelativeLayout):
     # Inner loop to catch any generic exception
     # -----------------------------------------------------------------------
     def monitorSerial(self):
+        bind_cnc_vars(self._cnc_vars)
         while not self.stop.is_set():
             t = time.time()
 
@@ -4664,7 +4798,7 @@ class Makera(RelativeLayout):
                         self.fw_version = remote_version[0].split("=")[1].strip()
                         community = bool(self.fw_version) and "c" in self.fw_version.lower()
                         self.controller.is_community_firmware = community
-                        if not community or not CNC.can_rotate_wcs:
+                        if not community or not CNC.vars.get("can_rotate_wcs", False):
                             self.controller.viewWCS()
                         logger.debug(f"Firmware Version detected as {self.fw_version}")
                         Clock.schedule_once(
@@ -4678,6 +4812,7 @@ class Makera(RelativeLayout):
                     remote_model = re.search(r"model = (\w+), (\d+), (\d+), (\d+)", line)
                     if remote_model != None:
                         detected_model = remote_model.group(1)
+                        self.machine_model = detected_model.strip()
                         CNC.vars["MachineModel"] = int(remote_model.group(2))
                         CNC.vars["FuncSetting"] = int(remote_model.group(3))
                         logger.info(
@@ -4739,6 +4874,12 @@ class Makera(RelativeLayout):
 
             # Update position if needed
             if self.controller.posUpdate:
+                # Heartbeat must move even while this connection's tab is hidden,
+                # or the status blink treats a live link as stalled when it is shown again.
+                self.heartbeat_time = time.time()
+                host = getattr(self, "connection_host", None)
+                if host is not None:
+                    Clock.schedule_once(lambda dt, h=host, s=self: h.refresh_tab(s), 0)
                 Clock.schedule_once(self.updateStatus, 0)
                 self.controller.posUpdate = False
 
@@ -4949,8 +5090,7 @@ class Makera(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def _apply_estop_note_to_halt_popup(self, *args):
-        app = App.get_running_app()
-        if app is None or app.state != "Alarm":
+        if getattr(self, "state", None) != "Alarm":
             return
 
         # Check if one of the two popups is opened
@@ -5021,7 +5161,7 @@ class Makera(RelativeLayout):
         target_collet_type_text = ["Undefined", "3mm", '1/8"', "4mm", "6mm", '1/4"', "8mm"]
 
         app = App.get_running_app()
-        if app.has_atc:
+        if self.has_atc:
             # target is valid tool
             if CNC.vars["target_tool"] != -1:
                 if CNC.vars["tool"] == -1:
@@ -5211,8 +5351,8 @@ class Makera(RelativeLayout):
     def select_file(self, remote_path, local_cached_file_path):
         """Select a file that is already present both locally and remotely"""
         app = App.get_running_app()
-        app.selected_local_filename = local_cached_file_path
-        app.selected_remote_filename = remote_path
+        self.selected_local_filename = local_cached_file_path
+        self.selected_remote_filename = remote_path
 
         Clock.schedule_once(partial(self._select_file_ui_update, remote_path, local_cached_file_path), 0)
 
@@ -5222,7 +5362,7 @@ class Makera(RelativeLayout):
         self.wpb_play.value = 0
 
         Clock.schedule_once(
-            partial(self.progressUpdate, 0, tr._("Loading file") + " \n%s" % app.selected_local_filename, True), 0
+            partial(self.progressUpdate, 0, tr._("Loading file") + " \n%s" % self.selected_local_filename, True), 0
         )
 
         # Run load_gcode_file in background thread to avoid blocking UI, especially during decompression
@@ -5261,8 +5401,8 @@ class Makera(RelativeLayout):
         if not is_job_file(os.path.basename(filepath)):
             return
         app = App.get_running_app()
-        app.selected_local_filename = filepath
-        app.selected_remote_filename = ""
+        self.selected_local_filename = filepath
+        self.selected_remote_filename = ""
 
         self.file_popup.dismiss()
 
@@ -5283,8 +5423,8 @@ class Makera(RelativeLayout):
         remote_post_path = remote_path.replace("/sd/", "").replace("\\sd\\", "")
         local_path = os.path.join(self.temp_dir, remote_post_path)
         app = App.get_running_app()
-        app.selected_local_filename = local_path
-        app.selected_remote_filename = remote_path
+        self.selected_local_filename = local_path
+        self.selected_remote_filename = remote_path
         self.wpb_play.value = 0
 
         self.downloading_file = remote_path
@@ -5295,7 +5435,7 @@ class Makera(RelativeLayout):
     # -----------------------------------------------------------------------
     def open_machine_file_editor(self):
         app = App.get_running_app()
-        if app is None or app.state != "Idle":
+        if app is None or self.state != "Idle":
             return
         remote_path = self.file_popup.selected_machine_file
         if not remote_path:
@@ -5336,7 +5476,7 @@ class Makera(RelativeLayout):
 
     def save_machine_file_editor(self, filename, content):
         app = App.get_running_app()
-        if app is None or app.state != "Idle":
+        if app is None or self.state != "Idle":
             return
         new_name = (filename or "").strip()
         if not new_name:
@@ -5380,7 +5520,7 @@ class Makera(RelativeLayout):
         app = App.get_running_app()
         # Reload only for in-place edits; a new filename is saved as a copy.
         self._machine_editor_was_loaded = not renamed and machine_path_key(
-            app.selected_remote_filename or ""
+            self.selected_remote_filename or ""
         ) == machine_path_key(original_remote)
         self.file_browser_editor_popup.dismiss()
 
@@ -5450,13 +5590,9 @@ class Makera(RelativeLayout):
             Clock.schedule_once(partial(self.show_message_popup, tr._("Could not save file"), False), 0)
             return
 
-        app = App.get_running_app()
-        was_preview = (
-            not renamed
-            and app is not None
-            and is_local_preview(app.selected_remote_filename or "", app.selected_local_filename or "")
-            and same_local_path(app.selected_local_filename, original)
-        )
+        remote = getattr(self, "selected_remote_filename", "") or ""
+        local = getattr(self, "selected_local_filename", "") or ""
+        was_preview = not renamed and is_local_preview(remote, local) and same_local_path(local, original)
         self.file_browser_editor_popup.dismiss()
         if was_preview:
             self._reload_edited_local_preview(dest)
@@ -5465,8 +5601,8 @@ class Makera(RelativeLayout):
 
     def _reload_edited_local_preview(self, path):
         app = App.get_running_app()
-        app.selected_local_filename = path
-        app.selected_remote_filename = ""
+        self.selected_local_filename = path
+        self.selected_remote_filename = ""
         self.file_popup.dismiss()
         self.progress_popup.progress_value = 0
         self.progress_popup.btn_cancel.disabled = True
@@ -5824,8 +5960,8 @@ class Makera(RelativeLayout):
         if self._selected_file_machine_key is None:
             self._selected_file_machine_key = current_key
         elif current_key != self._selected_file_machine_key:
-            app.selected_local_filename = ""
-            app.selected_remote_filename = ""
+            self.selected_local_filename = ""
+            self.selected_remote_filename = ""
             self._last_loaded_file_key = None
             self._selected_file_machine_key = current_key
             self.clear_selection()
@@ -6063,7 +6199,7 @@ class Makera(RelativeLayout):
                         partial(self.progressUpdate, 100, tr._("Synchronize version and time..."), True), 0
                     )
                 Clock.schedule_once(self.controller.queryTime, 0.1)
-                if app is None or not app.model:
+                if app is None or not self.model:
                     Clock.schedule_once(self.controller.queryModel, 0.2)
                 if not self.fw_version:
                     Clock.schedule_once(self.controller.queryVersion, 0.3)
@@ -6105,19 +6241,25 @@ class Makera(RelativeLayout):
 
     def _apply_detected_firmware(self, version, community, *_args):
         """Publish a firmware version onto Kivy properties. Main thread only."""
+        self._community_firmware = bool(community)
+        # A hidden connection keeps the version until its tab is shown.
+        if not getattr(self, "_foreground", True):
+            self._firmware_published = False
+            return
         app = App.get_running_app()
         if app is None:
             return
-        app.is_community_firmware = bool(community)
-        app.fw_version_digitized = Utils.digitize_v(version) if version else 0
+        self._firmware_published = True
+        self.is_community_firmware = bool(community)
+        self.fw_version_digitized = Utils.digitize_v(version) if version else 0
 
         # Stock values match makera.kv
         # Community firmware adds "3D Probe" and "Laser".
         change_values = [
             "Probe",
-            *(["3D Probe"] if app.is_community_firmware else []),
+            *(["3D Probe"] if self.is_community_firmware else []),
             *(f"Tool: {i}" for i in range(1, 7)),
-            *(["Laser"] if app.is_community_firmware else []),
+            *(["Laser"] if self.is_community_firmware else []),
             "Custom",
         ]
         self.tool_drop_down.change_dropdown.values = change_values
@@ -6130,7 +6272,7 @@ class Makera(RelativeLayout):
         app = App.get_running_app()
         if Config.get("carvera", "show_firmware_check") != "1":
             return
-        if not app.is_community_firmware:
+        if not self.is_community_firmware:
             content = BoxLayout(orientation="vertical", padding=dp(15))
             lbl = Label(
                 text=tr._(
@@ -6175,7 +6317,7 @@ class Makera(RelativeLayout):
         ctl_v = Utils.digitize_v(self.ctl_version) if self.ctl_version else 0
         fw_major, ctl_major = fw_v // 1_000_000, ctl_v // 1_000_000
         if (
-            app.is_community_firmware
+            self.is_community_firmware
             and fw_v
             and ctl_v
             and not (fw_major >= 2026 and ctl_major >= 2026)
@@ -6219,44 +6361,53 @@ class Makera(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def setUIForModel(self, model, *args):
-        app = App.get_running_app()
-        model_changed = False
-        if model != app.model:
-            app.model = model.strip()
-            model_changed = True
-        app.has_anchor2 = app.model != "Z1"
-        if not app.has_anchor2 and getattr(self, "coord_popup", None):
-            if self.coord_popup.config.get("origin", {}).get("anchor") == 2:
-                self.coord_popup.set_config("origin", "anchor", 1)
-                self.coord_popup.load_config()
-        if app.model == "CA1":
-            CNC.vars["rotation_base_width"] = 300
-            CNC.vars["rotation_head_width"] = 56.5
-        elif app.model == "Z1":
-            CNC.vars["rotation_base_width"] = 263
-            CNC.vars["rotation_head_width"] = 50
-        elif app.model == "C1":
-            if CNC.vars["FuncSetting"] & 1:
-                CNC.vars["rotation_base_width"] = 330
-                CNC.vars["rotation_head_width"] = 18.5
-            else:
-                CNC.vars["rotation_base_width"] = 330
-                CNC.vars["rotation_head_width"] = 7
+        token = bind_cnc_vars(getattr(self, "_cnc_vars", None))
+        try:
+            app = App.get_running_app()
+            model = (model or "").strip()
+            self.machine_model = model
+            publish = getattr(self, "_foreground", True) and app is not None
+            model_changed = bool(publish and model != self.model)
+            if model_changed:
+                self.model = model
+            has_anchor2 = model != "Z1"
+            if not has_anchor2 and getattr(self, "coord_popup", None):
+                if self.coord_popup.config.get("origin", {}).get("anchor") == 2:
+                    self.coord_popup.set_config("origin", "anchor", 1)
+                    self.coord_popup.load_config()
+            if model == "CA1":
+                CNC.vars["rotation_base_width"] = 300
+                CNC.vars["rotation_head_width"] = 56.5
+            elif model == "Z1":
+                CNC.vars["rotation_base_width"] = 263
+                CNC.vars["rotation_head_width"] = 50
+            elif model == "C1":
+                if CNC.vars["FuncSetting"] & 1:
+                    CNC.vars["rotation_base_width"] = 330
+                    CNC.vars["rotation_head_width"] = 18.5
+                else:
+                    CNC.vars["rotation_base_width"] = 330
+                    CNC.vars["rotation_head_width"] = 7
 
-        app.has_atc = bool(CNC.vars["FuncSetting"] & 4)
-        # The first machine config load must happen after /sd/config.txt is parsed.
-        if model_changed and self.config_loaded:
+            if not publish:
+                return
+            self.has_anchor2 = has_anchor2
+            self.has_atc = bool(CNC.vars["FuncSetting"] & 4)
+            # The first machine config load must happen after /sd/config.txt is parsed.
+            if model_changed and self.config_loaded:
 
-            def _reload_machine_config(_dt):
-                self.config_loading = True
-                try:
-                    self.load_machine_config()
-                finally:
-                    self.config_loading = False
+                def _reload_machine_config(_dt):
+                    self.config_loading = True
+                    try:
+                        self.load_machine_config()
+                    finally:
+                        self.config_loading = False
 
-            Clock.schedule_once(_reload_machine_config, 0.1)
-        if model_changed:
-            self.apply_bed_settings()
+                Clock.schedule_once(_reload_machine_config, 0.1)
+            if model_changed:
+                self.apply_bed_settings()
+        finally:
+            reset_cnc_vars(token)
 
     # -----------------------------------------------------------------------
     def downloadCallback(self, remote_path, packet_size, success_count, error_count):
@@ -6297,8 +6448,8 @@ class Makera(RelativeLayout):
     def cancelSelectFile(self):
         self.progress_popup.dismiss()
         app = App.get_running_app()
-        app.selected_local_filename = ""
-        app.selected_remote_filename = ""
+        self.selected_local_filename = ""
+        self.selected_remote_filename = ""
         self.apply_bed_settings()
 
     # -----------------------------------------------------------------------
@@ -6402,13 +6553,13 @@ class Makera(RelativeLayout):
 
     def load_machine_config_data(self):
         app = App.get_running_app()
-        if not app.model or app.model == "":
+        if not self.model or self.model == "":
             return None
 
-        if self.machine_config_data_model == app.model:
+        if self.machine_config_data_model == self.model:
             return self.machine_config_data
 
-        config_file = MACHINE_CONFIG_FILES.get(app.model)
+        config_file = MACHINE_CONFIG_FILES.get(self.model)
         if config_file is None:
             return None
 
@@ -6418,7 +6569,7 @@ class Makera(RelativeLayout):
 
         with open(config_path) as fd:
             self.machine_config_data = json.loads(fd.read())
-        self.machine_config_data_model = app.model
+        self.machine_config_data_model = self.model
         return self.machine_config_data
 
     def load_coordinates(self):
@@ -6631,21 +6782,21 @@ class Makera(RelativeLayout):
         app = App.get_running_app()
         if app is None:
             return
-        local = (app.selected_local_filename or "").strip()
+        local = (self.selected_local_filename or "").strip()
         if not local:
             return
         old_norm = os.path.normpath(old_path)
         local_norm = os.path.normpath(local)
         replacement = os.path.normpath(new_path) if new_path else ""
         if local_norm == old_norm:
-            app.selected_local_filename = replacement
+            self.selected_local_filename = replacement
             return
         prefix = old_norm + os.sep
         if local_norm.startswith(prefix):
             if not replacement:
-                app.selected_local_filename = ""
+                self.selected_local_filename = ""
             else:
-                app.selected_local_filename = replacement + local_norm[len(old_norm) :]
+                self.selected_local_filename = replacement + local_norm[len(old_norm) :]
 
     # -----------------------------------------------------------------------
     def connectToWiFi(self):
@@ -6889,7 +7040,7 @@ class Makera(RelativeLayout):
     # -----------------------------------------------------------------------
     def install_firmware_release(self, release):
         app = App.get_running_app()
-        if app is None or app.state != "Idle" or self.uploading or self.downloading:
+        if app is None or self.state != "Idle" or self.uploading or self.downloading:
             self.show_message_popup(tr._("The machine must be idle to install firmware."), False)
             return
         machine_model = getattr(app, "model", "")
@@ -6969,7 +7120,7 @@ class Makera(RelativeLayout):
 
     def _start_firmware_install_from_download(self, filepath, *_args):
         app = App.get_running_app()
-        if app is None or app.state != "Idle" or self.uploading or self.downloading:
+        if app is None or self.state != "Idle" or self.uploading or self.downloading:
             self.show_message_popup(tr._("The machine must be idle to install firmware."), False)
             try:
                 if filepath and os.path.isfile(filepath):
@@ -6981,7 +7132,7 @@ class Makera(RelativeLayout):
 
     def start_firmware_install(self, filepath, *, delete_after=False):
         app = App.get_running_app()
-        if app is None or app.state != "Idle" or self.uploading or self.downloading:
+        if app is None or self.state != "Idle" or self.uploading or self.downloading:
             self.show_message_popup(tr._("The machine must be idle to install firmware."), False)
             if delete_after:
                 self._remove_path_quietly(filepath)
@@ -7651,8 +7802,8 @@ class Makera(RelativeLayout):
 
     def _playbar_tool_change_tooltip(self, label, line_no):
         app = App.get_running_app()
-        playing = bool(app and app.playing)
-        if playing and app.state in self._PROGRESS_TIMER_PAUSED_STATES:
+        playing = bool(app and self.playing)
+        if playing and self.state in self._PROGRESS_TIMER_PAUSED_STATES:
             live_remaining = max(0.0, self._remaining_anchor_sec)
         elif playing:
             live_remaining = self._current_remaining_sec()
@@ -7669,7 +7820,7 @@ class Makera(RelativeLayout):
     def _format_file_progress_info(self, *, playing, remaining_sec=None):
         """Progress-bar text while a file is selected, playing or idle."""
         app = App.get_running_app()
-        path = (app.selected_remote_filename or app.selected_local_filename) if app else ""
+        path = (self.selected_remote_filename or self.selected_local_filename) if app else ""
         filename = os.path.basename(path) if path else ""
         if not playing:
             duration_sec = self.gcode_viewer.total_time or 0.0
@@ -7691,21 +7842,21 @@ class Makera(RelativeLayout):
 
     def _refresh_idle_progress_info(self):
         app = App.get_running_app()
-        if app is None or app.playing:
+        if app is None or self.playing:
             return
-        if app.selected_remote_filename or app.selected_local_filename:
+        if self.selected_remote_filename or self.selected_local_filename:
             self.progress_info = self._format_file_progress_info(playing=False)
 
     def _update_progress_smooth(self, dt):
         """Refresh elapsed/remaining display every second while playing."""
         app = App.get_running_app()
         if (
-            not app.playing
-            or app.state == NOT_CONNECTED
-            or (not app.selected_remote_filename and not app.selected_local_filename)
+            not self.playing
+            or self.state == NOT_CONNECTED
+            or (not self.selected_remote_filename and not self.selected_local_filename)
             or not self.selected_file_line_count
             or self.comms_waiting
-            or app.state in self._PROGRESS_TIMER_PAUSED_STATES
+            or self.state in self._PROGRESS_TIMER_PAUSED_STATES
         ):
             # While held/paused/disconnected, leave the last progress_info unchanged so both timers freeze.
             return
@@ -8135,11 +8286,47 @@ class Makera(RelativeLayout):
         line.set_data(times, samples)
 
     # -----------------------------------------------------------------------
+    def _sync_connection_buttons(self):
+        """Keep Connect available while another machine may be opened in a new tab."""
+        dropdown = getattr(self, "status_drop_down", None)
+        if dropdown is None:
+            return
+        block_new = session_is_connected(self) and not allow_multiple_connections()
+        dropdown.btn_connect_usb.disabled = block_new
+        dropdown.btn_connect_wifi.disabled = block_new
+        dropdown.btn_connect_network.disabled = block_new
+
+    def _defer_to_new_session(self, start):
+        """Open another Controller tab when this one is already connected."""
+        host = getattr(self, "connection_host", None)
+        if host is None:
+            return False
+        if getattr(self, "_opening_additional", False):
+            return True
+        if not should_open_additional_session(session_is_connected(self), allow_multiple_connections()):
+            return False
+        # Return to the event loop first so the address popup can close.
+        self._opening_additional = True
+
+        def begin(dt):
+            self._opening_additional = False
+            host.open_additional(start)
+
+        Clock.schedule_once(begin, 0)
+        return True
+
     def updateStatus(self, *args):
+        vars_dict = getattr(self, "_cnc_vars", None)
+        if vars_dict is not None:
+            bind_cnc_vars(vars_dict)
         try:
             now = time.time()
             self.heartbeat_time = now
             app = App.get_running_app()
+            self._sync_connection_buttons()
+            host = getattr(self, "connection_host", None)
+            if host is not None:
+                host.refresh_tab(self)
 
             # The App.get_running_app() can return None in certain situations, especially during initialization or shutdown.
             if app is None:
@@ -8152,7 +8339,7 @@ class Makera(RelativeLayout):
             # Clear the comms-wait overlay. Machine state itself was never changed.
             if self.comms_waiting:
                 self.comms_waiting = 0
-                if app.playing:
+                if self.playing:
                     # Remaining was parked when the overlay appeared.
                     self._remaining_anchor_time = now
                 self.status_data_view.main_text = CNC.vars["state"]
@@ -8165,18 +8352,18 @@ class Makera(RelativeLayout):
             if CNC.vars["state"] not in (NOT_CONNECTED, CONNECTED):
                 self.controller._heartbeat_grace_until = 0
 
-            if app.state != CNC.vars["state"]:
-                prev_state = app.state
-                app.state = CNC.vars["state"]
-                CNC.vars["color"] = machine_state_color(app.state)
+            if self.state != CNC.vars["state"]:
+                prev_state = self.state
+                self.state = CNC.vars["state"]
+                CNC.vars["color"] = machine_state_color(self.state)
                 self.status_data_view.color = CNC.vars["color"]
-                self.holding = 1 if app.state == "Hold" else 0
-                self.pausing = 1 if app.state == "Pause" else 0
-                self.waiting = 1 if app.state == "Wait" else 0
-                self.tooling = 1 if app.state == "Tool" else 0
-                if app.playing:
+                self.holding = 1 if self.state == "Hold" else 0
+                self.pausing = 1 if self.state == "Pause" else 0
+                self.waiting = 1 if self.state == "Wait" else 0
+                self.tooling = 1 if self.state == "Tool" else 0
+                if self.playing:
                     was_paused = prev_state in self._PROGRESS_TIMER_PAUSED_STATES
-                    now_paused = app.state in self._PROGRESS_TIMER_PAUSED_STATES
+                    now_paused = self.state in self._PROGRESS_TIMER_PAUSED_STATES
                     if now_paused and not was_paused:
                         # Park remaining so pause duration is not subtracted on resume.
                         self._remaining_anchor_sec = self._current_remaining_sec()
@@ -8184,29 +8371,29 @@ class Makera(RelativeLayout):
                     elif was_paused and not now_paused:
                         self._remaining_anchor_time = now
                 # update status
-                self.status_data_view.main_text = app.state
-                if app.state == NOT_CONNECTED:
+                self.status_data_view.main_text = self.state
+                if self.state == NOT_CONNECTED:
                     self.status_data_view.minr_text = tr._("disconnect")
-                    self.status_drop_down.btn_connect_usb.disabled = False
-                    self.status_drop_down.btn_connect_wifi.disabled = False
-                    self.status_drop_down.btn_connect_network.disabled = False
+                    self._sync_connection_buttons()
                     self.status_drop_down.btn_disconnect.disabled = True
                     self.config_loaded = False
                     self.config_loading = False
                     self._config_apply_failed = False
                     self._config_download_failures = 0
                     self.fw_version = ""
+                    self.machine_model = ""
+                    self._firmware_published = False
                     Clock.schedule_once(lambda *_: self._refresh_firmware_update_state(), 0)
-                    app.model = ""
-                    app.has_anchor2 = True
-                    app.fw_version_digitized = 0
-                    app.is_community_firmware = False
-                    app.supports_auto_ext_out = False
-                    app.supports_camera = False
+                    self.model = ""
+                    self.has_anchor2 = True
+                    self.fw_version_digitized = 0
+                    self.is_community_firmware = False
+                    self.supports_auto_ext_out = False
+                    self.supports_camera = False
                     self.sd_videos_available = False
                     self._sd_videos_probe_inflight = False
                     self._sd_videos_probe_keep = None
-                    app.sd_videos_available = False
+                    self.sd_videos_available = False
                     CNC.vars["tl_status"] = 0
                     CNC.vars["tl_transfer"] = 0
                     CNC.vars["tl_requested"] = 0
@@ -8251,16 +8438,14 @@ class Makera(RelativeLayout):
                                 in_progress=self._reconnect_in_progress,
                                 manual_callback=self.attempt_reconnect,
                             )
-                            self.reconnection_popup.open()
                             Clock.schedule_interval(self.reconnection_popup.countdown_tick, 1.0)
                         else:
                             self.reconnection_popup.show_manual_reconnect(self.attempt_reconnect)
+                        if getattr(self, "_foreground", True):
                             self.reconnection_popup.open()
                 else:
                     self.status_data_view.minr_text = "WiFi" if self.controller.connection_type == CONN_WIFI else "USB"
-                    self.status_drop_down.btn_connect_usb.disabled = True
-                    self.status_drop_down.btn_connect_wifi.disabled = True
-                    self.status_drop_down.btn_connect_network.disabled = True
+                    self._sync_connection_buttons()
                     self.status_drop_down.btn_disconnect.disabled = False
 
                     # If we just reconnected, stop any reconnection popup and timer
@@ -8283,26 +8468,26 @@ class Makera(RelativeLayout):
                             target=self._detect_camera, args=(host, self.camera_probe), daemon=True
                         ).start()
 
-                self.status_drop_down.btn_unlock.disabled = app.state != "Alarm" and app.state != "Sleep"
-                if (CNC.vars["halt_reason"] in HALT_REASON and CNC.vars["halt_reason"] > 20) or app.state == "Sleep":
+                self.status_drop_down.btn_unlock.disabled = self.state != "Alarm" and self.state != "Sleep"
+                if (CNC.vars["halt_reason"] in HALT_REASON and CNC.vars["halt_reason"] > 20) or self.state == "Sleep":
                     self.status_drop_down.btn_unlock.text = "Reset"
                 else:
                     self.status_drop_down.btn_unlock.text = "Unlock"
 
             # Turn session lights on once firmware is known
-            if app.state != NOT_CONNECTED and self.fw_version and not self.controller._session_lights_applied:
+            if self.state != NOT_CONNECTED and self.fw_version and not self.controller._session_lights_applied:
                 self.controller.apply_session_lights(True)
 
             # load config, only one time per connection
             if (
-                not app.playing
+                not self.playing
                 and not self.config_loaded
                 and not self.config_loading
                 and not self._config_apply_failed
                 and self._config_download_failures < MAX_CONFIG_DOWNLOAD_ATTEMPTS
-                and app.state == "Idle"
+                and self.state == "Idle"
             ):
-                if not app.model or not self.fw_version:
+                if not self.model or not self.fw_version:
                     if now - self.machine_metadata_query_time > 1:
                         self.check_model_metadata()
                 else:
@@ -8318,16 +8503,16 @@ class Makera(RelativeLayout):
             if self._update_snapshot is not None:
                 self._refresh_firmware_update_state()
 
-            # check alarm and sleep status
-            if app.state == "Alarm" or app.state == "Sleep":
-                if not self.alarm_triggered:
+            # Alarm and tool dialogs follow the visible tab. The state text updates either way.
+            if self.state == "Alarm" or self.state == "Sleep":
+                if getattr(self, "_foreground", True) and not self.alarm_triggered:
                     self.alarm_triggered = True
-                    if app.state == "Alarm":
+                    if self.state == "Alarm":
                         self.open_halt_confirm_popup()
                     else:
                         self.open_sleep_confirm_popup()
-            elif app.state == "Tool":
-                if not self.tool_triggered:
+            elif self.state == "Tool":
+                if getattr(self, "_foreground", True) and not self.tool_triggered:
                     self.tool_triggered = True
                     self.open_tool_confirm_popup()
             else:
@@ -8344,15 +8529,15 @@ class Makera(RelativeLayout):
             # update x data
             self.x_data_view.main_text = "{:.3f}".format(CNC.vars["wx"])
             self.x_data_view.minr_text = "{:.3f}".format(CNC.vars["mx"])
-            self.x_data_view.scale = 80.0 if app.lasering else 100.0
+            self.x_data_view.scale = 80.0 if self.lasering else 100.0
             # update y data
             self.y_data_view.main_text = "{:.3f}".format(CNC.vars["wy"])
             self.y_data_view.minr_text = "{:.3f}".format(CNC.vars["my"])
-            self.y_data_view.scale = 80.0 if app.lasering else 100.0
+            self.y_data_view.scale = 80.0 if self.lasering else 100.0
             # update z data
             self.z_data_view.main_text = "{:.3f}".format(CNC.vars["wz"])
             self.z_data_view.minr_text = "{:.3f}".format(CNC.vars["mz"])
-            self.z_data_view.scale = 80.0 if app.lasering or CNC.vars["max_delta"] != 0.0 else 100.0
+            self.z_data_view.scale = 80.0 if self.lasering or CNC.vars["max_delta"] != 0.0 else 100.0
             self.z_drop_down.status_max.value = "{:.3f}".format(CNC.vars["max_delta"])
 
             # update a data
@@ -8409,7 +8594,7 @@ class Makera(RelativeLayout):
                 else:
                     v.minr_text = "Vac: {}".format("On" if CNC.vars["vacuummode"] else "Off")
 
-            app.spindle_or_laser_is_on = app.state not in (NOT_CONNECTED, CONNECTED) and (
+            self.spindle_or_laser_is_on = self.state not in (NOT_CONNECTED, CONNECTED) and (
                 (not CNC.vars["lasermode"] and CNC.vars["curspindle"] > 0.0)
                 or (CNC.vars["lasermode"] and CNC.vars["laserpower"] > 0.0)
             )
@@ -8474,11 +8659,11 @@ class Makera(RelativeLayout):
                     self.spindle_drop_down.scale_slider.set_flag = True
                     self.spindle_drop_down.scale_slider.value = CNC.vars["OvSpindle"]
 
-            app.tool = CNC.vars["tool"]
+            self.tool = CNC.vars["tool"]
 
             # update tool data
             if CNC.vars["tool"] < 0:
-                if app.lasering or CNC.vars["tool"] == LASER_TOOL_NUMBER:
+                if self.lasering or CNC.vars["tool"] == LASER_TOOL_NUMBER:
                     self.tool_data_view.main_text = tr._("Laser")
                     if self.status_index % 2 == 0:
                         self.tool_data_view.minr_text = "TLO: {:.3f}".format(CNC.vars["tlo"])
@@ -8513,14 +8698,14 @@ class Makera(RelativeLayout):
 
             # update laser status
             if CNC.vars["lasermode"]:
-                if not app.lasering:
+                if not self.lasering:
                     self.coord_popup.set_config("margin", "active", False)
                     self.coord_popup.set_config("zprobe", "active", False)
                     self.coord_popup.set_config("leveling", "active", False)
                     self.coord_popup.load_config()
-                    app.lasering = True
+                    self.lasering = True
             else:
-                app.lasering = False
+                self.lasering = False
 
             # laser drop down UI (spindle/laser top bar content updated above)
             self.laser_drop_down.status_scale.value = "{:.0f}".format(CNC.vars["laserscale"]) + "%"
@@ -8584,7 +8769,7 @@ class Makera(RelativeLayout):
                     self.laser_drop_down.scale_slider.set_flag = True
                     self.laser_drop_down.scale_slider.value = CNC.vars["laserscale"]
 
-            use_cf_playing_flag = app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v(
+            use_cf_playing_flag = self.is_community_firmware and self.fw_version_digitized >= Utils.digitize_v(
                 "2.1.0"
             )  # in community firmware > 2.1.0 the machine state has a is_playing attribute
             if CNC.vars["state"] == NOT_CONNECTED:
@@ -8606,7 +8791,7 @@ class Makera(RelativeLayout):
                     )
                     self.played_lines = 0  # Reset after updating
 
-                app.playing = False
+                self.playing = False
                 self.wpb_margin.value = 0
                 self.wpb_zprobe.value = 0
                 self.wpb_leveling.value = 0
@@ -8619,17 +8804,17 @@ class Makera(RelativeLayout):
                 last_job_elapsed = ""
                 if CNC.vars["playedseconds"] > 0:
                     last_job_elapsed = " ( {} elapsed )".format(Utils.second2hour(CNC.vars["playedseconds"]))
-                if app.selected_remote_filename or app.selected_local_filename:
+                if self.selected_remote_filename or self.selected_local_filename:
                     self.progress_info = self._format_file_progress_info(playing=False)
                 else:
                     self.progress_info = tr._(" No Remote File Selected") + last_job_elapsed
             else:
-                app.playing = True
+                self.playing = True
                 if self.played_lines != CNC.vars["playedlines"]:
                     self.played_lines = CNC.vars["playedlines"]
                     self.wpb_play.value = play_percent_from_line(self.played_lines, self.selected_file_line_count)
                     if (
-                        app.selected_remote_filename != "" or app.selected_local_filename != ""
+                        self.selected_remote_filename != "" or self.selected_local_filename != ""
                     ) and self.selected_file_line_count > 0:
                         self.gcode_rv.set_selected_line(self.played_lines)
                         self.gcode_viewer.set_distance_by_lineidx(self.played_lines, 0.5)
@@ -8648,7 +8833,7 @@ class Makera(RelativeLayout):
                             self._remaining_anchor_sec = 0.0
                         self._remaining_anchor_time = now
                 if (
-                    (app.selected_remote_filename != "" or app.selected_local_filename != "")
+                    (self.selected_remote_filename != "" or self.selected_local_filename != "")
                     and self.selected_file_line_count > 0
                     and self._progress_smooth_clock is None
                 ):
@@ -8675,24 +8860,24 @@ class Makera(RelativeLayout):
                 elif self.wpb_leveling.value > 0:
                     self.wpb_leveling.value = 84
 
-            self._refresh_timelapse_indicator(app)
+            self._refresh_timelapse_indicator()
 
         except:
             logger.error(sys.exc_info()[1])
 
-    def _refresh_timelapse_indicator(self, app):
+    def _refresh_timelapse_indicator(self):
         """Red recording mark while the firmware reports that it is recording."""
-        has_status = bool(CNC.vars.get("tl_status")) and app.state not in (NOT_CONNECTED, "N/A")
+        has_status = bool(CNC.vars.get("tl_status")) and self.state not in (NOT_CONNECTED, "N/A")
         requested = int(CNC.vars.get("tl_requested") or 0)
         recording = int(CNC.vars.get("tl_recording") or 0)
         active = has_status and timelapse_is_recording(recording)
-        if app.timelapse_recording != active:
-            app.timelapse_recording = active
-        if app.timelapse_status != has_status:
-            app.timelapse_status = has_status
+        if self.timelapse_recording != active:
+            self.timelapse_recording = active
+        if self.timelapse_status != has_status:
+            self.timelapse_status = has_status
         if not has_status:
-            if app.timelapse_status_text:
-                app.timelapse_status_text = ""
+            if self.timelapse_status_text:
+                self.timelapse_status_text = ""
             return
         text = format_timelapse_status(
             transfer=int(CNC.vars.get("tl_transfer") or 0),
@@ -8702,11 +8887,18 @@ class Makera(RelativeLayout):
             sd_total=int(CNC.vars.get("tl_sd_total") or 0),
             translate=tr._,
         )
-        if app.timelapse_status_text != text:
-            app.timelapse_status_text = text
+        if self.timelapse_status_text != text:
+            self.timelapse_status_text = text
 
     # -----------------------------------------------------------------------
     def updateDiagnose(self, *args):
+        token = bind_cnc_vars(getattr(self, "_cnc_vars", None))
+        try:
+            self._update_diagnose_body()
+        finally:
+            reset_cnc_vars(token)
+
+    def _update_diagnose_body(self):
         try:
             now = time.time()
 
@@ -8923,16 +9115,14 @@ class Makera(RelativeLayout):
             scroll = rv.scroll_y
             rv.data = [self._format_mdi_entry(remap_mdi_entry(entry, theme)) for entry in rv.data]
             rv.scroll_y = scroll
-        app = App.get_running_app()
-        data = getattr(app, "mdi_data", None) if app is not None else None
-        if data:
-            app.mdi_data = [remap_mdi_entry(entry, theme) for entry in data]
+        if self.mdi_data:
+            self.mdi_data = [remap_mdi_entry(entry, theme) for entry in self.mdi_data]
 
     @mainthread
     def _append_to_mdi(self, entries, log_to_mdi_data=False, scroll_to_bottom=False):
         self.manual_rv.data.extend([self._format_mdi_entry(entry) for entry in entries])
         if log_to_mdi_data:
-            App.get_running_app().mdi_data.extend(entries)
+            self.mdi_data.extend(entries)
         if scroll_to_bottom:
             Clock.schedule_once(lambda dt: setattr(self.manual_rv, "scroll_y", 0), 0)
 
@@ -8942,6 +9132,8 @@ class Makera(RelativeLayout):
         if demo_is_active():
             return
         if getattr(self, "_usb_connect_in_progress", False):
+            return
+        if self._defer_to_new_session(lambda session: session.openUSB(device)):
             return
         self._usb_connect_in_progress = True
         self.heartbeat_time = time.time()
@@ -9000,7 +9192,11 @@ class Makera(RelativeLayout):
         if self.controller.paused or self.controller.sendNUM != 0 or self.controller.loadNUM != 0:
             Clock.schedule_once(self.attempt_usb_baud_upgrade_if_eligible, 1.0)
             return
-        if not app.is_community_firmware or not self.fw_version or app.fw_version_digitized < Utils.digitize_v("2.1.0"):
+        if (
+            not self.is_community_firmware
+            or not self.fw_version
+            or self.fw_version_digitized < Utils.digitize_v("2.1.0")
+        ):
             return
         use_higher_val = Config.get("carvera", "use_higher_baud", fallback="0")
         use_higher = str(use_higher_val).lower() in ("1", "true", "yes", "on")
@@ -9018,13 +9214,48 @@ class Makera(RelativeLayout):
     def openWIFI(self, address):
         if demo_is_active():
             return
+        if getattr(self, "_wifi_connect_in_progress", False):
+            return
+        if self._defer_to_new_session(lambda session: session.openWIFI(address)):
+            return
+        # Socket connect and protocol detection must not run on the UI thread.
+        self._wifi_connect_in_progress = True
+        self.heartbeat_time = time.time()
+        self.status_drop_down.select("")
+        self.controller.connection_type = CONN_WIFI
+        self.controller.connection_address = address
+        host = getattr(self, "connection_host", None)
+        if host is not None:
+            host.refresh_tab(self)
+        if getattr(self, "status_data_view", None) is not None:
+            self.status_data_view.main_text = tr._("Connecting")
+        threading.Thread(target=self._open_wifi_worker, args=(address,), daemon=True).start()
+
+    def _open_wifi_worker(self, address):
+        success = False
+        error_message = None
         try:
-            if self.controller.open(CONN_WIFI, address):
-                self.controller.connection_type = CONN_WIFI
-                self.store_machine_address(address.split(":")[0])
-                self._remember_connection_method("wifi")
-        except Exception:
-            logger.error(sys.exc_info()[1])
+            success = bool(self.controller.open(CONN_WIFI, address))
+            self.controller.connection_type = CONN_WIFI
+        except Exception as exc:
+            logger.exception("Network connection failed for %s", address)
+            error_message = str(exc)
+            success = False
+        Clock.schedule_once(lambda dt, ok=success, err=error_message: self._finish_wifi_open(ok, err, address), 0)
+
+    def _finish_wifi_open(self, success, error_message, address):
+        self._wifi_connect_in_progress = False
+        if self.progress_popup._is_open:
+            self.progress_popup.dismiss()
+        if success:
+            self.heartbeat_time = time.time()
+            self.store_machine_address(address)
+            self._remember_connection_method("wifi")
+        else:
+            logger.error("Network connection attempt finished without an active link")
+            self.controller.connection_address = address
+            if error_message:
+                self.show_message_popup(error_message, False)
         self.updateStatus()
         self.status_drop_down.select("")
 
@@ -9237,13 +9468,12 @@ class Makera(RelativeLayout):
                 self.config_popup.settings_panel.add_json_panel(
                     "Machine - Backup", self.config, data=json.dumps(backup_config)
                 )
-            self.machine_settings_model = getattr(app, "model", None)
+            self.machine_settings_model = self.model
         return True
 
     # -----------------------------------------------------------------------
     def can_toggle_jog_mode(self):
-        app = App.get_running_app()
-        return bool(app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v("2.0.0"))
+        return bool(self.is_community_firmware and self.fw_version_digitized >= Utils.digitize_v("2.0.0"))
 
     def toggle_jog_mode(self):
         if not self.can_toggle_jog_mode():
@@ -9257,14 +9487,14 @@ class Makera(RelativeLayout):
     def update_ui_for_jog_mode_step(self):
         self.controller.setJogMode(Controller.JOG_MODE_STEP)
         self.ids.jog_mode_btn.text = tr._("Jog Mode:Step")
-        App.get_running_app().jog_mode_text = tr._("Jog Mode:Step")
+        self.jog_mode_text = tr._("Jog Mode:Step")
         self._set_jog_step_inputs_disabled(False)
         self.update_pendant_jog_text()
 
     def update_ui_for_jog_mode_cont(self):
         self.controller.setJogMode(Controller.JOG_MODE_CONTINUOUS)
         self.ids.jog_mode_btn.text = tr._("Jog Mode:Continuous")
-        App.get_running_app().jog_mode_text = tr._("Jog Mode:Continuous")
+        self.jog_mode_text = tr._("Jog Mode:Continuous")
         self._set_jog_step_inputs_disabled(True)
         self.update_pendant_jog_text()
 
@@ -9288,35 +9518,29 @@ class Makera(RelativeLayout):
         return False
 
     def _bind_jog_control_deps(self):
-        app = App.get_running_app()
-        if app is not None:
-            app.bind(
-                state=self.update_jog_controls_enabled,
-                playing=self.update_jog_controls_enabled,
-                spindle_or_laser_is_on=self.update_jog_controls_enabled,
-            )
+        self.bind(
+            state=self.update_jog_controls_enabled,
+            playing=self.update_jog_controls_enabled,
+            spindle_or_laser_is_on=self.update_jog_controls_enabled,
+        )
         self.update_jog_controls_enabled()
 
     def update_jog_controls_enabled(self, *args):
-        app = App.get_running_app()
-        if app is None:
-            return
         jogging_allowed = self._machine_allows_jogging()
-        app.jog_controls_enabled = jogging_allowed
+        self.jog_controls_enabled = jogging_allowed
         if not jogging_allowed:
             shortcut_manager = getattr(self, "shortcut_manager", None)
             if shortcut_manager is not None:
                 shortcut_manager.release_all_jogs()
 
     def _machine_allows_jogging(self):
-        app = App.get_running_app()
         return (
-            (not app.playing or app.state == "Pause")
+            (not self.playing or self.state == "Pause")
             and (
-                app.state in ["Idle", "Pause"]
-                or (app.state == "Run" and self.allow_jogging_while_machine_running == "1")
+                self.state in ["Idle", "Pause"]
+                or (self.state == "Run" and self.allow_jogging_while_machine_running == "1")
             )
-            and (not app.spindle_or_laser_is_on or self.allow_jogging_while_spindle_on == "1")
+            and (not self.spindle_or_laser_is_on or self.allow_jogging_while_spindle_on == "1")
         )
 
     def is_jogging_enabled(self):
@@ -9326,7 +9550,7 @@ class Makera(RelativeLayout):
 
     def is_pendant_jogging_enabled(self):
         # If the user disabled pendant, respect it.
-        if not App.get_running_app().root.pendant_jog_control:
+        if not self.pendant_jog_control:
             return False
         # ...otherwise behave as any other jogging except when probing screen is
         # open. We want to use the pendant as a convenient way to get to the
@@ -9342,31 +9566,64 @@ class Makera(RelativeLayout):
         self._pre_modal_keyboard_jog = None
 
     def toggle_keyboard_jog_control(self, disable=False):
-        app = App.get_running_app()
-        if not disable and not app.jog_controls_enabled:
+        if not disable and not self.jog_controls_enabled:
             return False
-        app.root.keyboard_jog_control = not app.root.keyboard_jog_control  # toggle the boolean
+        self.keyboard_jog_control = not self.keyboard_jog_control  # toggle the boolean
         if disable:
-            app.root.keyboard_jog_control = False
+            self.keyboard_jog_control = False
 
-        if app.root.keyboard_jog_control:
-            app.jog_keyboard_enable = "down"
+        if self.keyboard_jog_control:
+            self.jog_keyboard_enable = "down"
         else:
             shortcut_manager = getattr(self, "shortcut_manager", None)
             if shortcut_manager is not None:
                 shortcut_manager.release_all_jogs()
-            app.jog_keyboard_enable = "normal"
+            self.jog_keyboard_enable = "normal"
         return True
 
     def toggle_pendant_jog_control(self):
-        app = App.get_running_app()
-        app.root.pendant_jog_control = not app.root.pendant_jog_control
+        self.pendant_jog_control = not self.pendant_jog_control
 
-        if app.root.pendant_jog_control:
-            app.jog_pendant_enable = "down"
+        if self.pendant_jog_control:
+            self.jog_pendant_enable = "down"
         else:
-            app.jog_pendant_enable = "normal"
-        # self.ids.pendant_jogging_en_btn.state = app.jog_pendant_enable
+            self.jog_pendant_enable = "normal"
+        # self.ids.pendant_jogging_en_btn.state = self.jog_pendant_enable
+
+    def _pendant_targets(self):
+        """Controller, overrides, and UI callbacks the open pendant should use for this tab."""
+
+        def get_feed():
+            return self.feed_drop_down.scale_slider.value
+
+        def set_feed(val):
+            self.feed_drop_down.scale_slider.value = val
+
+        def get_spindle():
+            return self.spindle_drop_down.scale_slider.value
+
+        def set_spindle(val):
+            self.spindle_drop_down.scale_slider.value = val
+
+        return {
+            "controller": self.controller,
+            "cnc_vars": self._cnc_vars,
+            "feed_override": OverrideController(get_feed, set_feed, min_limit=10, max_limit=300, step=10),
+            "spindle_override": OverrideController(get_spindle, set_spindle, min_limit=10, max_limit=300, step=10),
+            "is_jogging_enabled": self.is_pendant_jogging_enabled,
+            "handle_run_pause_resume": self.handle_pendat_run_pause_resume,
+            "handle_probe_z": self.handle_pendant_probe_z,
+            "open_probing_popup": self.handle_pendant_open_probing_popup,
+            "report_connection": self.handle_pendant_connected,
+            "report_disconnection": self.handle_pendant_disconnected,
+            "update_ui_on_button_press": self.handle_pendant_button_press,
+        }
+
+    def _apply_pendant_jog_mode(self):
+        if self.controller.jog_mode == Controller.JOG_MODE_CONTINUOUS:
+            self.update_ui_for_jog_mode_cont()
+        else:
+            self.update_ui_for_jog_mode_step()
 
     def setup_pendant(self):
         self.handle_pendant_disconnected()
@@ -9376,41 +9633,31 @@ class Makera(RelativeLayout):
 
         type_name = Config.get("carvera", "pendant_type")
         pendant_type = SUPPORTED_PENDANTS.get(type_name, SUPPORTED_PENDANTS["None"])
-
-        def get_feed():
-            return self.feed_drop_down.scale_slider.value
-
-        def set_feed(val):
-            self.feed_drop_down.scale_slider.value = val
-
-        feed_override = OverrideController(get_feed, set_feed, min_limit=10, max_limit=300, step=10)
-
-        def get_spindle():
-            return self.spindle_drop_down.scale_slider.value
-
-        def set_spindle(val):
-            self.spindle_drop_down.scale_slider.value = val
-
-        spindle_override = OverrideController(get_spindle, set_spindle, min_limit=10, max_limit=300, step=10)
-
+        targets = self._pendant_targets()
         self.pendant = pendant_type(
-            self.controller,
+            targets["controller"],
             self.cnc,
-            feed_override,
-            spindle_override,
-            self.is_pendant_jogging_enabled,
-            self.handle_pendat_run_pause_resume,
-            self.handle_pendant_probe_z,
-            self.handle_pendant_open_probing_popup,
-            self.handle_pendant_connected,
-            self.handle_pendant_disconnected,
-            self.handle_pendant_button_press,
+            targets["feed_override"],
+            targets["spindle_override"],
+            targets["is_jogging_enabled"],
+            targets["handle_run_pause_resume"],
+            targets["handle_probe_z"],
+            targets["open_probing_popup"],
+            targets["report_connection"],
+            targets["report_disconnection"],
+            targets["update_ui_on_button_press"],
         )
+        self._apply_pendant_jog_mode()
 
-        if self.controller.jog_mode == Controller.JOG_MODE_CONTINUOUS:
-            self.update_ui_for_jog_mode_cont()
-        else:
-            self.update_ui_for_jog_mode_step()
+    def bind_pendant(self, pendant):
+        """Use an already-open pendant for this tab instead of opening the device again."""
+        self.refresh_pendant_settings()
+        if self.controller.continuous_jog_active and self.controller.stream is not None:
+            self.controller.executeRealtime(0x19)
+        self.controller._clear_continuous_jog_state()
+        self.pendant = pendant
+        pendant.retarget(**self._pendant_targets())
+        self._apply_pendant_jog_mode()
 
     def refresh_pendant_settings(self):
         self.pendant_jogging_default = Config.getboolean("carvera", "pendant_jogging_default", fallback=True)
@@ -9418,26 +9665,23 @@ class Makera(RelativeLayout):
 
     def handle_pendant_connected(self):
         self.ids.pendant_jogging_en_btn.disabled = False
-        app = App.get_running_app()
-        app.jog_pendant_text = tr._("Pendant Jogging")
+        self.jog_pendant_text = tr._("Pendant Jogging")
         self.update_pendant_jog_text()
-        app.jog_pendant_enable = "down" if self.pendant_jogging_default else "normal"
-        app.root.pendant_jog_control = self.pendant_jogging_default
+        self.jog_pendant_enable = "down" if self.pendant_jogging_default else "normal"
+        self.pendant_jog_control = self.pendant_jogging_default
 
     def handle_pendant_disconnected(self):
-        app = App.get_running_app()
-        app.jog_pendant_text = tr._("No Pendant")
-        app.jog_pendant_enable = "normal"
-        if app.root:
-            app.root.pendant_jog_control = False
+        self.jog_pendant_text = tr._("No Pendant")
+        self.jog_pendant_enable = "normal"
+        self.pendant_jog_control = False
 
         self.ids.pendant_jogging_en_btn.disabled = True
 
     def handle_pendat_run_pause_resume(self):
         app = App.get_running_app()
-        if app.state == "Pause":
+        if self.state == "Pause":
             self.controller.resumeCommand()
-        elif app.state == "Alarm":
+        elif self.state == "Alarm":
             self.unlockMachine()
         else:
             self.controller.suspendCommand()
@@ -9462,11 +9706,11 @@ class Makera(RelativeLayout):
             if hasattr(self, "pendant") and hasattr(self.pendant, "current_step_size"):
                 if self.controller.jog_mode == self.controller.JOG_MODE_CONTINUOUS:
                     percent = int(self.pendant.STEP_SIZE_SPEED_FRACTION[self.pendant.current_step_size] * 100)
-                    app.jog_pendant_text = tr._("Pendant Jogging") + f" ({percent}%)"
+                    self.jog_pendant_text = tr._("Pendant Jogging") + f" ({percent}%)"
                 else:
-                    app.jog_pendant_text = tr._("Pendant Jogging") + f" ({self.pendant.current_step_size:g}mm)"
+                    self.jog_pendant_text = tr._("Pendant Jogging") + f" ({self.pendant.current_step_size:g}mm)"
             else:
-                app.jog_pendant_text = tr._("Pendant Jogging")
+                self.jog_pendant_text = tr._("Pendant Jogging")
 
     def handle_pendant_button_press(self, button_action: str):
         """
@@ -9758,7 +10002,7 @@ class Makera(RelativeLayout):
     # -----------------------------------------------------------------------
     def _resume_gcode_lines_available(self):
         app = App.get_running_app()
-        key = app.selected_remote_filename or app.selected_local_filename
+        key = self.selected_remote_filename or self.selected_local_filename
         return (
             bool(key)
             and bool(getattr(self, "lines", None))
@@ -9962,7 +10206,7 @@ class Makera(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def toggle_camera_pane(self):
-        if not App.get_running_app().supports_camera:
+        if not self.supports_camera:
             return
         self.camera_pane_open = not self.camera_pane_open
         self._dock_restore_camera = self.camera_pane_open
@@ -9996,7 +10240,7 @@ class Makera(RelativeLayout):
     # -----------------------------------------------------------------------
     def _sync_camera_stream(self):
         app = App.get_running_app()
-        if self.camera_pane_open and app.supports_camera:
+        if self.camera_pane_open and self.supports_camera:
             if not self.camera_stream.is_streaming():
                 self.camera_stream.start(self.controller.connection_address.split(":")[0])
             return
@@ -10021,7 +10265,7 @@ class Makera(RelativeLayout):
             return
         if not self.camera_pane_open and not self.graph_pane_open:
             app = App.get_running_app()
-            self.camera_pane_open = bool(self._dock_restore_camera and app.supports_camera)
+            self.camera_pane_open = bool(self._dock_restore_camera and self.supports_camera)
             self.graph_pane_open = bool(self._dock_restore_graph)
             if not self.camera_pane_open and not self.graph_pane_open:
                 self.graph_pane_open = True
@@ -10041,7 +10285,7 @@ class Makera(RelativeLayout):
         self._dock_layout_updating = True
         try:
             app = App.get_running_app()
-            camera_open = bool(self.camera_pane_open and app.supports_camera)
+            camera_open = bool(self.camera_pane_open and self.supports_camera)
             if self.camera_pane_open and not camera_open:
                 self.camera_pane_open = False
             graph_open = bool(self.graph_pane_open)
@@ -10084,7 +10328,7 @@ class Makera(RelativeLayout):
 
             peer = self.ids.get("collapsed_peer_strip")
             if peer is not None:
-                closed_needs_strip = (not camera_open and app.supports_camera) or (not graph_open and camera_open)
+                closed_needs_strip = (not camera_open and self.supports_camera) or (not graph_open and camera_open)
                 peer.height = dp(5) if camera_open != graph_open and closed_needs_strip else 0
         finally:
             self._dock_layout_updating = False
@@ -10122,9 +10366,9 @@ class Makera(RelativeLayout):
             return
 
         app = App.get_running_app()
-        camera_open = bool(self.camera_pane_open and app.supports_camera)
+        camera_open = bool(self.camera_pane_open and self.supports_camera)
         graph_open = bool(self.graph_pane_open)
-        show_camera_btn = bool(app.supports_camera)
+        show_camera_btn = bool(self.supports_camera)
         btn_w = dp(70)
         btn_h = dp(28)
 
@@ -10162,7 +10406,7 @@ class Makera(RelativeLayout):
         """Ignore a probe that a disconnect or a newer probe has superseded."""
         if probe != self.camera_probe:
             return
-        App.get_running_app().supports_camera = found
+        self.supports_camera = found
         if not found and self.camera_pane_open:
             self.camera_pane_open = False
             self._sync_camera_stream()
@@ -10177,9 +10421,9 @@ class Makera(RelativeLayout):
         """
         app = App.get_running_app()
         value = RESOLUTION_VALUES.get(label)
-        if value is None or value == app.camera_resolution:
+        if value is None or value == self.camera_resolution:
             return
-        app.camera_resolution = value
+        self.camera_resolution = value
         host = self.controller.connection_address.split(":")[0]
         threading.Thread(target=set_resolution, args=(host, value), daemon=True).start()
 
@@ -10193,7 +10437,7 @@ class Makera(RelativeLayout):
         if texture is not None:
             value = RESOLUTION_BY_SIZE.get(tuple(texture.size))
             if value is not None:
-                App.get_running_app().camera_resolution = value
+                self.camera_resolution = value
 
     # -----------------------------------------------------------------------
     def _set_camera_streaming(self, streaming):
@@ -10202,14 +10446,14 @@ class Makera(RelativeLayout):
         A dropped socket stays streaming and reports reconnecting instead, so a
         blip does not come through here.
         """
-        App.get_running_app().camera_streaming = streaming
+        self.camera_streaming = streaming
         if not streaming and self.camera_pane_open:
             self.camera_pane_open = False
             self._apply_bottom_dock_layout()
 
     # -----------------------------------------------------------------------
     def _set_camera_reconnecting(self, reconnecting):
-        App.get_running_app().camera_reconnecting = reconnecting
+        self.camera_reconnecting = reconnecting
 
     # -----------------------------------------------------------------------
     def clear_selection(self):
@@ -10233,8 +10477,8 @@ class Makera(RelativeLayout):
         self.init_path_visibility()
         self._clear_tool_change_markers()
         app = App.get_running_app()
-        app.curr_page = 1
-        app.total_pages = 1
+        self.curr_page = 1
+        self.total_pages = 1
         # Sync stock session toggles with cleared viewer (cancel load / clear file).
         popup = getattr(self, "stock_settings_popup", None)
         if popup is not None:
@@ -10280,13 +10524,13 @@ class Makera(RelativeLayout):
     # ------------------------------------------------------------------------
     def load_page(self, page_no, *args):
         app = App.get_running_app()
-        app.loading_page = True
+        self.loading_page = True
         if page_no == -1:
-            page_no = 1 if app.curr_page == 1 else app.curr_page - 1
+            page_no = 1 if self.curr_page == 1 else self.curr_page - 1
         elif page_no == 0:
-            page_no = app.curr_page + 1
-        if page_no > app.total_pages:
-            page_no = app.total_pages
+            page_no = self.curr_page + 1
+        if page_no > self.total_pages:
+            page_no = self.total_pages
         self.gcode_rv.data = []
         hl_enabled = getattr(self, "gcode_highlight_enabled", False)
         hl_colors = gcode_syntax_colors(get_theme()) if hl_enabled else None
@@ -10311,8 +10555,8 @@ class Makera(RelativeLayout):
                 logger.error("Tried to write to recycle view data at same time as reading, ignore (indexError)")
             line_no = line_no + 1
         self.gcode_rv.data_length = len(self.gcode_rv.data)
-        app.curr_page = page_no
-        app.loading_page = False
+        self.curr_page = page_no
+        self.loading_page = False
 
     # ------------------------------------------------------------------------
     def cancel_load_gcodes(self):
@@ -10385,21 +10629,21 @@ class Makera(RelativeLayout):
         app = App.get_running_app()
 
         # Only clear resume-at-line when a different file is loaded.
-        current_file_key = app.selected_remote_filename or app.selected_local_filename
+        current_file_key = self.selected_remote_filename or self.selected_local_filename
         if current_file_key != self._last_loaded_file_key:
             if self.coord_popup:
                 self.coord_popup.cbx_startline.active = False
                 self.coord_popup.txt_startline.text = ""
             self._last_loaded_file_key = current_file_key
 
-        app.has_4axis = self.cnc.has_4axis
-        app.has_off_axis_y = bool(self.cnc.has_off_axis_y)
-        if app.has_4axis:
+        self.has_4axis = self.cnc.has_4axis
+        self.has_off_axis_y = bool(self.cnc.has_off_axis_y)
+        if self.has_4axis:
             self.coord_popup.set_config("leveling", "active", False)
             self.coord_popup.set_config("origin", "anchor", 3)
         else:
             if (
-                app.has_anchor2
+                self.has_anchor2
                 and (CNC.vars["wcox"] - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"]) >= 0
                 and (CNC.vars["wcoy"] - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"]) >= 0
             ):
@@ -10409,8 +10653,8 @@ class Makera(RelativeLayout):
         shape, origin = self._auto_stock_shape_origin()
         popup = getattr(self, "stock_settings_popup", None)
         if popup is not None:
-            popup.rotary_mode = bool(app.has_4axis)
-            popup.has_off_axis_y = bool(app.has_off_axis_y)
+            popup.rotary_mode = bool(self.has_4axis)
+            popup.has_off_axis_y = bool(self.has_off_axis_y)
         metadata = getattr(self, "cam_metadata", None) or CamMetadata.empty()
         show_stock = self._should_auto_show_header_stock(metadata.stock)
         simulation_available = bool(self.gcode_viewer is not None and self.gcode_viewer.simulation_available())
@@ -10512,7 +10756,7 @@ class Makera(RelativeLayout):
 
             # Load the first "page" of the file
             app = App.get_running_app()
-            app.total_pages = int(self.selected_file_line_count / MAX_LOAD_LINES) + (
+            self.total_pages = int(self.selected_file_line_count / MAX_LOAD_LINES) + (
                 0 if self.selected_file_line_count % MAX_LOAD_LINES == 0 else 1
             )
             Clock.schedule_once(partial(self.load_page, 1), 0)
@@ -10814,42 +11058,11 @@ class Makera(RelativeLayout):
 
 
 class MakeraApp(App):
-    state = StringProperty(NOT_CONNECTED)
-    playing = BooleanProperty(False)
-    spindle_or_laser_is_on = BooleanProperty(False)
-    jog_controls_enabled = BooleanProperty(False)
-    has_4axis = BooleanProperty(False)
-    has_off_axis_y = BooleanProperty(False)
-    has_atc = BooleanProperty(False)
-    has_anchor2 = BooleanProperty(True)
-    lasering = BooleanProperty(False)
-    show_gcode_ctl_bar = BooleanProperty(False)
-    fw_has_update = BooleanProperty(False)
+    # The visible connection. Kv `app.session.<field>` rebinds when this changes.
+    session = ObjectProperty(None, rebind=True)
     ctl_has_update = BooleanProperty(False)
-    selected_local_filename = StringProperty("")
-    selected_remote_filename = StringProperty("")
-    tool = NumericProperty(-1)
-    curr_page = NumericProperty(1)
-    total_pages = NumericProperty(1)
-    loading_page = BooleanProperty(False)
-    model = StringProperty("")
-    is_community_firmware = BooleanProperty(False)
-    supports_camera = BooleanProperty(False)
-    camera_streaming = BooleanProperty(False)
-    camera_reconnecting = BooleanProperty(False)
-    sd_videos_available = BooleanProperty(False)
-    timelapse_recording = BooleanProperty(False)
-    timelapse_status = BooleanProperty(False)
-    timelapse_status_text = StringProperty("")
-    camera_brightness = NumericProperty(ADJUST_DEFAULT)
-    camera_contrast = NumericProperty(ADJUST_DEFAULT)
-    camera_gamma = NumericProperty(ADJUST_DEFAULT)
-    camera_resolution = NumericProperty(DEFAULT_RESOLUTION)
-    supports_auto_ext_out = BooleanProperty(False)
-    fw_version_digitized = NumericProperty(0)
     show_tooltips = BooleanProperty(True)
     tooltip_delay = NumericProperty(0.5)
-    mdi_data = ListProperty([])
     invert_y_axis_jogging = BooleanProperty(False)
     jog_step_xy = StringProperty("10")
     jog_step_z = StringProperty("1")
@@ -10857,11 +11070,6 @@ class MakeraApp(App):
     # rebind so kv `app.theme.<token>` follows token edits and a replaced instance.
     theme = ObjectProperty(None, rebind=True)
     control_compact = BooleanProperty(False)
-    jog_mode_text = StringProperty(tr._("Jog Mode:Step"))
-    jog_speed_text = StringProperty(tr._("Jog Speed:Max"))
-    jog_keyboard_enable = StringProperty("normal")
-    jog_pendant_enable = StringProperty("normal")
-    jog_pendant_text = StringProperty(tr._("No Pendant"))
     # [left, top, right, bottom] in pixels — populated on iOS from
     # UIWindow.safeAreaInsets (see _update_safe_area_padding).
     safe_area_padding = ListProperty([0, 0, 0, 0])
@@ -10895,9 +11103,14 @@ class MakeraApp(App):
             # MDI rows store the info color from the palette that was active when
             # the line arrived. The list background follows the theme immediately,
             # so a dark-theme cyan would sit on the light list until this repaint.
-            root = self.root
-            if root is not None and hasattr(root, "_recolor_mdi_history"):
-                root._recolor_mdi_history()
+            sessions = self._controller_sessions() if hasattr(self, "_controller_sessions") else []
+            for session in sessions:
+                recolor = getattr(session, "_recolor_mdi_history", None)
+                if recolor is not None:
+                    recolor()
+            restyle_tabs = getattr(self.root, "_restyle_tabs", None)
+            if restyle_tabs is not None:
+                restyle_tabs()
             # The status icon's Kv rule binds color to text_muted, so the palette
             # update clears the Run/Idle/Alarm tint. Paint the current state again.
             self._reapply_status_color()
@@ -10908,25 +11121,40 @@ class MakeraApp(App):
         status = getattr(root, "status_data_view", None) if root is not None else None
         if status is None:
             return
-        color = machine_state_color(self.state)
+        session = getattr(self, "session", None)
+        state = session.state if session is not None else getattr(self, "state", NOT_CONNECTED)
+        color = machine_state_color(state)
         CNC.vars["color"] = color
         status.color = color
 
+    def _controller_sessions(self):
+        """Every open Controller, or the window root when it is the only one."""
+        root = self.root
+        if root is None:
+            return []
+        sessions = list(getattr(root, "sessions", []) or [])
+        return sessions or [root]
+
     def on_stop(self):
+        # A prebuilt extra Controller is not in the tab list. Its thread would
+        # keep the process alive after the window closes.
+        stop_spare = getattr(self.root, "stop_spare", None)
+        if stop_spare is not None:
+            stop_spare()
         # Cancel any ongoing reconnection attempts to prevent hanging
-        if hasattr(self.root, "controller") and self.root.controller:
-            self.root.controller.cancel_reconnection()
-        if hasattr(self.root, "shortcut_manager"):
-            self.root.shortcut_manager.uninstall()
-        # Stop all scheduled Clock events
-        if hasattr(self.root, "blink_state"):
-            Clock.unschedule(self.root.blink_state)
-        if hasattr(self.root, "switch_status"):
-            Clock.unschedule(self.root.switch_status)
-        if hasattr(self.root, "check_model_metadata"):
-            Clock.unschedule(self.root.check_model_metadata)
-        # Stop the main run loop
-        self.root.stop_run()
+        for session in self._controller_sessions():
+            controller = getattr(session, "controller", None)
+            if controller is not None:
+                controller.cancel_reconnection()
+            manager = getattr(session, "shortcut_manager", None)
+            if manager is not None:
+                manager.uninstall()
+            for callback_name in ("blink_state", "switch_status", "check_model_metadata"):
+                callback = getattr(session, callback_name, None)
+                if callback is not None:
+                    Clock.unschedule(callback)
+            if hasattr(session, "stop_run"):
+                session.stop_run()
 
     def build(self):
         self.settings_cls = SettingsWithSidebar
@@ -10934,7 +11162,7 @@ class MakeraApp(App):
         self.title = tr._("Carvera Controller Community") + " v" + __version__
         self.icon = os.path.join(os.path.dirname(__file__), "icon.png")
 
-        return Makera(ctl_version=__version__)
+        return ConnectionHost(lambda host, primary: Makera(__version__, connection_host=host, primary=primary))
 
     def on_start(self):
         # Workaround for Android blank screen issue
@@ -10950,6 +11178,11 @@ class MakeraApp(App):
 
         Clock.schedule_interval(update_viewport_with_counter, 0.25)
 
+        if allow_multiple_connections():
+            # Build the next Controller after the window is up, so Connect does not
+            # construct it on the click that opens the machine.
+            Clock.schedule_once(lambda dt: self._prepare_extra_connection(), 0.5)
+
         if kivy_platform == "ios":
             # UIKit may not have laid out the key window yet on the first tick,
             # so the early query returns zeros — re-query after a short delay
@@ -10957,6 +11190,11 @@ class MakeraApp(App):
             Clock.schedule_once(self._update_safe_area_padding, 0)
             Clock.schedule_once(self._update_safe_area_padding, 0.5)
             Window.bind(on_resize=lambda *a: self._update_safe_area_padding())
+
+    def _prepare_extra_connection(self, *_args):
+        prepare = getattr(self.root, "prepare_spare", None)
+        if prepare is not None:
+            prepare()
 
     def _update_safe_area_padding(self, *args):
         try:

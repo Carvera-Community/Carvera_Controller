@@ -24,9 +24,9 @@ class _ProbeTouch(MotionEvent):
 
 def test_config_run_widgets_and_layout(kivy_app):
     popup = kivy_app.root.coord_popup
-    model = kivy_app.model
-    community = kivy_app.is_community_firmware
-    firmware = kivy_app.fw_version_digitized
+    model = kivy_app.session.model
+    community = kivy_app.session.is_community_firmware
+    firmware = kivy_app.session.fw_version_digitized
     try:
         popup.load_config()
         pump_frames(3)
@@ -93,9 +93,9 @@ def test_config_run_widgets_and_layout(kivy_app):
             overlap.size = saved_size
 
         popup.mode = "Run"
-        kivy_app.model = "Z1"
-        kivy_app.lasering = False
-        kivy_app.has_4axis = False
+        kivy_app.session.model = "Z1"
+        kivy_app.session.lasering = False
+        kivy_app.session.has_4axis = False
         popup.cbx_zprobe.active = False
         pump_frames(1)
         assert popup.btn_zprobe.disabled is True
@@ -110,7 +110,7 @@ def test_config_run_widgets_and_layout(kivy_app):
         assert popup.ids.autobedclean_switch_play.parent.height > 0
         assert popup.ids.timelapse_switch_play.parent.height > 0
 
-        kivy_app.model = "C1"
+        kivy_app.session.model = "C1"
         pump_frames(1)
         assert popup.ids.feature_switches_card.height > 0
         assert popup.ids.vacuum_switch_play.parent.height > 0
@@ -118,15 +118,15 @@ def test_config_run_widgets_and_layout(kivy_app):
         assert popup.ids.timelapse_switch_play.parent.height == 0
         assert popup.ids.extout_switch_play.parent.height == 0
 
-        kivy_app.model = "CA1"
-        kivy_app.is_community_firmware = False
-        kivy_app.fw_version_digitized = 0
+        kivy_app.session.model = "CA1"
+        kivy_app.session.is_community_firmware = False
+        kivy_app.session.fw_version_digitized = 0
         pump_frames(1)
         assert popup.ids.feature_switches_card.height == 0
         assert popup.ids.background_section.spacing == 0
 
-        kivy_app.is_community_firmware = True
-        kivy_app.fw_version_digitized = digitize_v("2.1.0")
+        kivy_app.session.is_community_firmware = True
+        kivy_app.session.fw_version_digitized = digitize_v("2.1.0")
         pump_frames(1)
         assert popup.ids.feature_switches_card.height == 0
 
@@ -136,7 +136,7 @@ def test_config_run_widgets_and_layout(kivy_app):
         assert popup.ids.feature_switches_card.height == 0
         # Flags are already stored before the dialog opens. Clear the row first
         # so this checks the open refresh, not a kv update from assigning them.
-        kivy_app.fw_version_digitized = digitize_v("2.2.0c")
+        kivy_app.session.fw_version_digitized = digitize_v("2.2.0c")
         popup.dismiss(animation=False)
         row = popup.ids.extout_switch_row
         row.height = 0
@@ -146,8 +146,8 @@ def test_config_run_widgets_and_layout(kivy_app):
         pump_frames(2)
         switch = popup.ids.extout_switch_play
         label = next(w for w in row.children if getattr(w, "text", None) == "Auto Ext. Out")
-        assert kivy_app.is_community_firmware is True
-        assert kivy_app.fw_version_digitized == digitize_v("2.2.0c")
+        assert kivy_app.session.is_community_firmware is True
+        assert kivy_app.session.fw_version_digitized == digitize_v("2.2.0c")
         assert popup.ids.feature_switches_card.height > 0
         assert popup.ids.feature_switches_card.opacity == 1
         assert row.height > 0
@@ -172,25 +172,25 @@ def test_config_run_widgets_and_layout(kivy_app):
         if popup._is_open:
             popup.dismiss()
         popup.mode = "Run"
-        kivy_app.model = model
-        kivy_app.is_community_firmware = community
-        kivy_app.fw_version_digitized = firmware
-        kivy_app.lasering = False
-        kivy_app.has_4axis = False
+        kivy_app.session.model = model
+        kivy_app.session.is_community_firmware = community
+        kivy_app.session.fw_version_digitized = firmware
+        kivy_app.session.lasering = False
+        kivy_app.session.has_4axis = False
         popup.set_compact_from_window(width=1920)
 
 
 def test_extout_switch_enables_when_firmware_flags_are_set_off_ui_thread(kivy_app):
     popup = kivy_app.root.coord_popup
-    model = kivy_app.model
-    community = kivy_app.is_community_firmware
-    firmware = kivy_app.fw_version_digitized
+    model = kivy_app.session.model
+    community = kivy_app.session.is_community_firmware
+    firmware = kivy_app.session.fw_version_digitized
     try:
         if popup._is_open:
             popup.dismiss(animation=False)
-        kivy_app.model = "CA1"
-        kivy_app.is_community_firmware = False
-        kivy_app.fw_version_digitized = 0
+        kivy_app.session.model = "CA1"
+        kivy_app.session.is_community_firmware = False
+        kivy_app.session.fw_version_digitized = 0
         pump_frames(2)
 
         def set_flags():
@@ -219,6 +219,6 @@ def test_extout_switch_enables_when_firmware_flags_are_set_off_ui_thread(kivy_ap
     finally:
         if popup._is_open:
             popup.dismiss(animation=False)
-        kivy_app.model = model
-        kivy_app.is_community_firmware = community
-        kivy_app.fw_version_digitized = firmware
+        kivy_app.session.model = model
+        kivy_app.session.is_community_firmware = community
+        kivy_app.session.fw_version_digitized = firmware

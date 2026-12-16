@@ -920,7 +920,7 @@ class StockSimulator:
 
         ``tool_scale`` is document-unit → mm (e.g. 25.4); applied after building
         the file-unit cutting profile, not passed into :func:`tool_profile`.
-        ``has_4axis`` is the file-level A-axis flag (same as ``app.has_4axis``).
+        ``has_4axis`` is the file-level A-axis flag (same as ``app.session.has_4axis``).
         ``has_off_axis_y`` is True when 4-axis feed moves leave Y=0 (index vs wrapping).
         """
         reinited = False

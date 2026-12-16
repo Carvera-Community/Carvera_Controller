@@ -1055,13 +1055,13 @@ def test_local_file_editor_saves_copy_and_reloads_preview(tmp_path, monkeypatch)
     Makera.open_local_file_editor(root)
     assert events == []
 
-    app = SimpleNamespace(selected_local_filename=str(src), selected_remote_filename="")
-    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: app)
+    root.selected_local_filename = str(src)
+    root.selected_remote_filename = ""
     events.clear()
     Makera.save_local_file_editor(root, "part.nc", "G1 X9\n")
     assert src.read_text(encoding="utf-8") == "G1 X9\n"
-    assert app.selected_local_filename == str(src)
-    assert app.selected_remote_filename == ""
+    assert root.selected_local_filename == str(src)
+    assert root.selected_remote_filename == ""
     assert events == ["editor-dismiss", "browser-dismiss", "progress", ("load", str(src))]
 
 

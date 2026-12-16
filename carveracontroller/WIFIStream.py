@@ -20,6 +20,8 @@ def split_host_port(address, default_port=TCP_PORT):
     if sep and port.isdigit():
         return host, int(port)
     return text, default_port
+
+
 BUFFER_SIZE = 1024
 SOCKET_TIMEOUT = 0.3  # s
 # Bound how long unacknowledged data (status polls included) may sit before the

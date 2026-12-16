@@ -21,6 +21,7 @@ from carveracontroller.addons.tool_visualization.icon_builder import build_tool_
 from carveracontroller.addons.tool_visualization.tooltip_builder import format_tool_tooltip, format_tool_type_label
 from carveracontroller.addons.tooltips.Tooltips import ToolTipButton, is_blocked_by_modal
 from carveracontroller.CNC import LASER_TOOL_NUMBER, PROBE_3D_TOOL_NUMBER, ZPROBE_TOOL_NUMBER
+from carveracontroller.connections import visible_machine
 from carveracontroller.GcodeViewer import (
     COLOR_SCHEME_BY_SPEED,
     COLOR_SCHEME_BY_TOOL,
@@ -611,8 +612,10 @@ class GcodeColorSchemePanel(BoxLayout):
         self._makera_root = None
         self._entry_count = 0
         app = App.get_running_app()
+        machine = visible_machine(app)
+        if machine is not None and hasattr(machine, "tool"):
+            machine.bind(tool=self._on_active_tool_changed)
         if app is not None:
-            app.bind(tool=self._on_active_tool_changed)
             theme = getattr(app, "theme", None)
             if theme is not None:
                 theme.bind(active_color=self._on_active_color_changed)
@@ -654,8 +657,8 @@ class GcodeColorSchemePanel(BoxLayout):
             self._refresh_active_tool_highlight()
 
     def _refresh_active_tool_highlight(self):
-        app = App.get_running_app()
-        active_tool = int(getattr(app, "tool", -1) or -1) if app else -1
+        machine = visible_machine(App.get_running_app())
+        active_tool = int(getattr(machine, "tool", -1) or -1) if machine is not None else -1
         active_color = _current_active_color()
         legend_box = self.ids.get("legend_box")
         if legend_box is None:
@@ -699,8 +702,8 @@ class GcodeColorSchemePanel(BoxLayout):
         durations = viewer.get_legend_durations(scheme)
         tool_table = getattr(makera_root, "tool_table", {}) or {}
         document_unit = getattr(makera_root, "document_unit", "mm")
-        app = App.get_running_app()
-        active_tool = int(getattr(app, "tool", -1) or -1) if app else -1
+        machine = visible_machine(App.get_running_app())
+        active_tool = int(getattr(machine, "tool", -1) or -1) if machine is not None else -1
         active_color = _current_active_color()
 
         for entry in entries:
