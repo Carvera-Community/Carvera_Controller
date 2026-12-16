@@ -66,6 +66,7 @@ class GCodePageBar(BoxLayout):
 
     def on_kv_post(self, base_widget):
         self._line_count_owner = None
+        self.bind(parent=self._bind_owner)
         self._bind_owner()
         Clock.schedule_once(lambda dt: self._bind_owner(), 0)
 
@@ -86,15 +87,19 @@ class GCodePageBar(BoxLayout):
         self._refresh_labels()
 
     def _owning_controller(self):
-        widget = self.parent
-        while widget is not None:
+        # A screen that is not showing has no parent. Its manager is still set,
+        # and that manager sits inside the connection that owns the file.
+        widget = self.parent if self.parent is not None else getattr(self, "manager", None)
+        seen = set()
+        while widget is not None and id(widget) not in seen:
+            seen.add(id(widget))
             properties = getattr(widget, "properties", None)
             if callable(properties) and "selected_file_line_count" in properties():
                 return widget
-            widget = widget.parent
+            widget = widget.parent if widget.parent is not None else getattr(widget, "manager", None)
         app = App.get_running_app()
         root = getattr(app, "root", None) if app is not None else None
-        if root is not None and "selected_file_line_count" in root.properties():
+        if root is not None and "selected_file_line_count" in getattr(root, "properties", lambda: {})():
             return root
         return None
 

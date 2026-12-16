@@ -438,6 +438,7 @@ def test_set_theme_repaints_the_status_color():
     previous_name = app.theme.name
     previous_root = app.root
     previous_session = getattr(app, "session", None)
+    previous_state = None
     saved_color = CNC.vars.get("color")
     Builder.load_string(
         "<StatusColorProbe@Widget>:\n    color: app.theme.text_muted\n",
@@ -449,21 +450,33 @@ def test_set_theme_repaints_the_status_color():
         root.status_data_view = probe
         app.root = root
 
-        class _StateStandIn(EventDispatcher):
-            state = StringProperty("Run")
-            show_gcode_ctl_bar = BooleanProperty(False)
+        # The running app's kv rules read app.session. Replacing that object
+        # re-evaluates every rule. Keep the live session and only change its state.
+        if previous_session is not None and hasattr(previous_session, "state"):
+            previous_state = previous_session.state
+            previous_session.state = "Run"
+        else:
 
-        app.session = _StateStandIn()
+            class _StateStandIn(EventDispatcher):
+                state = StringProperty("Run")
+                show_gcode_ctl_bar = BooleanProperty(False)
+
+            app.session = _StateStandIn()
         probe.color = list(machine_state_color("Run"))
         app._reapply_status_color = MakeraApp._reapply_status_color.__get__(app)
         MakeraApp.set_theme(app, _other_palette(app.theme.name))
         expected = list(machine_state_color("Run"))
         assert list(probe.color) == pytest.approx(expected)
-        assert list(CNC.vars["color"]) == pytest.approx(expected)
+        stored = getattr(app.session, "_cnc_vars", None)
+        color = stored["color"] if isinstance(stored, dict) else CNC.vars["color"]
+        assert list(color) == pytest.approx(expected)
     finally:
         Builder.unload_file("status-color-reapply-test.kv")
         app.root = previous_root
-        app.session = previous_session
+        if previous_session is not None and hasattr(previous_session, "state") and previous_state is not None:
+            previous_session.state = previous_state
+        else:
+            app.session = previous_session
         if previous_name in theme_names():
             app.theme.apply_palette(previous_name)
         if saved_color is not None:
