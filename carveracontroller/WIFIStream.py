@@ -11,6 +11,15 @@ logger = logging.getLogger(__name__)
 
 TCP_PORT = 2222
 UDP_PORT = 3333
+
+
+def split_host_port(address, default_port=TCP_PORT):
+    """Split ``host`` or ``host:port``. A missing port uses the Carvera default."""
+    text = (address or "").strip()
+    host, sep, port = text.rpartition(":")
+    if sep and port.isdigit():
+        return host, int(port)
+    return text, default_port
 BUFFER_SIZE = 1024
 SOCKET_TIMEOUT = 0.3  # s
 # Bound how long unacknowledged data (status polls included) may sit before the
@@ -44,8 +53,9 @@ class MachineDetector:
 
     def is_machine_busy(self, addr):
         """Tries to connect to the machine, if machine is available returns true else false"""
+        host, port = split_host_port(addr)
         try:
-            with socket.create_connection((addr, "2222"), timeout=1):
+            with socket.create_connection((host, port), timeout=1):
                 return False
         except (OSError, socket.timeout) as e:
             logger.error(f"Socket error: {e}")
@@ -120,9 +130,9 @@ class WIFIStream:
     # ----------------------------------------------------------------------
     def open(self, address):
         self.socket = socket.socket(family=socket.AF_INET, type=socket.SOCK_STREAM)
-        ip_port = address.split(":")
+        host, port = split_host_port(address)
         self.socket.settimeout(2)
-        self.socket.connect((address.split(":")[0], (int)(address.split(":")[1]) if len(ip_port) > 1 else TCP_PORT))
+        self.socket.connect((host, port))
         self.socket.settimeout(SOCKET_TIMEOUT)
         try:
             self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

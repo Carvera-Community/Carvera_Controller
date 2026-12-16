@@ -5,7 +5,7 @@ import struct
 import threading
 
 from carveracontroller.protocols.framing import PTYPE_FILE_DATA, build_frame
-from carveracontroller.WIFIStream import WIFIStream
+from carveracontroller.WIFIStream import TCP_PORT, MachineDetector, WIFIStream, split_host_port
 from carveracontroller.XMODEM import XMODEM
 
 
@@ -27,6 +27,24 @@ class DeterministicShortWriteSocket:
     def sendall(self, data):
         self.sendall_calls += 1
         self.wire.extend(data)
+
+
+def test_split_host_port_keeps_an_explicit_port():
+    assert split_host_port("192.168.1.31:2223") == ("192.168.1.31", 2223)
+    assert split_host_port("carvera.local") == ("carvera.local", TCP_PORT)
+
+
+def test_busy_check_does_not_treat_host_port_as_a_hostname(monkeypatch):
+    seen = {}
+
+    def fake_connect(address, timeout=None):
+        seen["address"] = address
+        seen["timeout"] = timeout
+        raise OSError("stop")
+
+    monkeypatch.setattr(socket, "create_connection", fake_connect)
+    assert MachineDetector().is_machine_busy("192.168.1.31:2223") is True
+    assert seen["address"] == ("192.168.1.31", 2223)
 
 
 def _xmodem8k_frame():
