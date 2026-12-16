@@ -1583,6 +1583,39 @@ def test_action_state_ios_device_uses_browse():
     assert state.show_multi_toggle is False
 
 
+def test_machine_thumbnails_use_the_visible_session_connection(monkeypatch):
+    """The window root refuses private names, so the cache key comes from the session."""
+    cache = MagicMock()
+    cache.lookup.return_value = SimpleNamespace(image_path="thumb.png")
+    session = SimpleNamespace(_get_current_machine_connection_key=lambda: "wifi:192.168.1.31:2223")
+
+    class Host:
+        def __getattr__(self, name):
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return getattr(session, name)
+
+    app = SimpleNamespace(root=Host(), session=session, user_data_dir="/tmp")
+    monkeypatch.setattr(file_browser_popup.App, "get_running_app", lambda: app)
+    monkeypatch.setattr(file_browser_popup, "thumbnails_enabled", lambda: True)
+    entries = [
+        {
+            "name": "part.nc",
+            "path": "/sd/gcodes/part.nc",
+            "is_dir": False,
+            "size": 12,
+            "date_raw": "1",
+            "thumbnail": "",
+        }
+    ]
+    browser = SimpleNamespace(firmware_mode=False, location=LOCATION_MACHINE, _thumbnail_cache=lambda: cache)
+
+    FileBrowserPopup._fill_entry_thumbnails(browser, entries)
+
+    cache.lookup.assert_called_once_with("machine|wifi:192.168.1.31:2223|/sd/gcodes/part.nc", 12, "1")
+    assert entries[0]["thumbnail"] == "thumb.png"
+
+
 def test_fill_entry_thumbnails_skips_lookup_when_previews_disabled(monkeypatch):
     monkeypatch.setattr(file_browser_popup, "thumbnails_enabled", lambda: False)
     entries = [{"name": "a.nc", "path": "/tmp/a.nc", "is_dir": False, "size": 3, "date": 1, "thumbnail": "old.png"}]

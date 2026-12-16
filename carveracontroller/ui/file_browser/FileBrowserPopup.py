@@ -1321,8 +1321,12 @@ class FileBrowserPopup(ModalView):
 
 
 def _makera():
-    app = App.get_running_app()
-    return None if app is None else app.root
+    """The connection on screen.
+
+    The window root forwards public names only. Session methods such as the
+    machine connection key have to be read from the session itself.
+    """
+    return visible_machine(App.get_running_app())
 
 
 if "FileBrowserLocationTab" not in Factory.classes:
