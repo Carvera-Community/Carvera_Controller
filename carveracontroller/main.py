@@ -2756,7 +2756,7 @@ def remap_mdi_entry(entry, theme):
     return updated
 
 
-class Makera(RelativeLayout):
+class MachineSession(RelativeLayout):
     holding = 0
     pausing = 0
     waiting = 0
@@ -11162,7 +11162,7 @@ class MakeraApp(App):
         self.title = tr._("Carvera Controller Community") + " v" + __version__
         self.icon = os.path.join(os.path.dirname(__file__), "icon.png")
 
-        return ConnectionHost(lambda host, primary: Makera(__version__, connection_host=host, primary=primary))
+        return ConnectionHost(lambda host, primary: MachineSession(__version__, connection_host=host, primary=primary))
 
     def on_start(self):
         # Workaround for Android blank screen issue

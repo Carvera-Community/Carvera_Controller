@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from carveracontroller.CNC import CNC
 from carveracontroller.Controller import Controller
-from carveracontroller.main import Makera
+from carveracontroller.main import MachineSession
 from carveracontroller.timelapse import format_timelapse_status, timelapse_is_recording
 
 
@@ -65,14 +65,14 @@ def test_recording_mark_follows_the_firmware_bit():
     CNC.vars["tl_transfer"] = 0
     CNC.vars["tl_sd_used"] = 10
     CNC.vars["tl_sd_total"] = 20
-    Makera._refresh_timelapse_indicator(session)
+    MachineSession._refresh_timelapse_indicator(session)
     assert session.timelapse_recording is True
     assert session.timelapse_status is True
     assert "Recording: yes" in session.timelapse_status_text
 
     CNC.vars["tl_recording"] = 0
     session.state = "Run"
-    Makera._refresh_timelapse_indicator(session)
+    MachineSession._refresh_timelapse_indicator(session)
     assert session.timelapse_recording is False
     assert "Recording: no" in session.timelapse_status_text
 

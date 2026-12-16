@@ -3,11 +3,11 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from carveracontroller.main import NOT_CONNECTED, Makera
+from carveracontroller.main import NOT_CONNECTED, MachineSession
 
 
-def _makera(**kwargs) -> Makera:
-    root = Makera.__new__(Makera)
+def _makera(**kwargs) -> MachineSession:
+    root = MachineSession.__new__(MachineSession)
     root.gcode_viewer = MagicMock()
     root.gcode_viewer.set_bed = MagicMock(return_value=True)
     root._selected_file_machine_key = None

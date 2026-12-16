@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from carveracontroller.main import Makera
+from carveracontroller.main import MachineSession
 
 
 def _switch(active=False):
@@ -17,7 +17,7 @@ def _host(switch_active):
         tool_drop_down=SimpleNamespace(ids=SimpleNamespace(switch=tool_switch)),
         diagnose_popup=SimpleNamespace(sw_laser=SimpleNamespace(set_flag=False, switch=_switch(False))),
     )
-    host._set_switch_off_silently = lambda *args, **kwargs: Makera._set_switch_off_silently(host, *args, **kwargs)
+    host._set_switch_off_silently = lambda *args, **kwargs: MachineSession._set_switch_off_silently(host, *args, **kwargs)
     return host
 
 
@@ -25,7 +25,7 @@ def test_disabling_from_tool_switch_does_not_stick_set_flag():
     """The tool switch is already off when its own Off event reaches update_control."""
     host = _host(switch_active=False)
 
-    Makera.update_control(host, "laser_mode", False)
+    MachineSession.update_control(host, "laser_mode", False)
 
     switch = host.tool_drop_down.ids.switch
     assert switch.active is False
@@ -36,7 +36,7 @@ def test_disabling_from_tool_switch_does_not_stick_set_flag():
 def test_disabling_from_laser_dropdown_turns_tool_switch_off():
     host = _host(switch_active=True)
 
-    Makera.update_control(host, "laser_mode", False)
+    MachineSession.update_control(host, "laser_mode", False)
 
     switch = host.tool_drop_down.ids.switch
     assert switch.active is False
@@ -48,7 +48,7 @@ def test_cancel_turns_laser_switches_off():
     host.laser_drop_down.switch.active = True
     host.diagnose_popup.sw_laser.switch.active = True
 
-    Makera.cancel_laser_mode_entry(host)
+    MachineSession.cancel_laser_mode_entry(host)
 
     tool_switch = host.tool_drop_down.ids.switch
     laser_switch = host.laser_drop_down.switch
@@ -64,7 +64,7 @@ def test_cancel_turns_laser_switches_off():
 def test_cancel_when_switch_already_off_does_not_stick_set_flag():
     host = _host(switch_active=False)
 
-    Makera.cancel_laser_mode_entry(host)
+    MachineSession.cancel_laser_mode_entry(host)
 
     switch = host.tool_drop_down.ids.switch
     assert switch.active is False

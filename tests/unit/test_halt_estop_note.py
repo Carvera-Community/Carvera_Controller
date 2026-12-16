@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from carveracontroller.CNC import CNC
-from carveracontroller.main import HALT_REASON_ESTOP, Makera
+from carveracontroller.main import HALT_REASON_ESTOP, MachineSession
 
 NOTE = (
     "The emergency stop is engaged and may be the cause of this alarm. "
@@ -60,7 +60,7 @@ def alarm_vars():
 
 def _apply(host):
     host.state = "Alarm"
-    Makera._apply_estop_note_to_halt_popup(host)
+    MachineSession._apply_estop_note_to_halt_popup(host)
 
 
 def test_does_not_append_when_estop_not_engaged(halt_host):
@@ -138,5 +138,5 @@ def test_appends_when_title_uses_translated_halt_prefix(halt_host):
         }.get(s, s)
 
     with patch("carveracontroller.main.tr._", side_effect=fake_tr):
-        Makera._apply_estop_note_to_halt_popup(halt_host)
+        MachineSession._apply_estop_note_to_halt_popup(halt_host)
     assert halt_host.unlock_popup.lb_content.text == NOTE + "\n\n" + BODY
