@@ -17,7 +17,9 @@ def _host(switch_active):
         tool_drop_down=SimpleNamespace(ids=SimpleNamespace(switch=tool_switch)),
         diagnose_popup=SimpleNamespace(sw_laser=SimpleNamespace(set_flag=False, switch=_switch(False))),
     )
-    host._set_switch_off_silently = lambda *args, **kwargs: MachineSession._set_switch_off_silently(host, *args, **kwargs)
+    host._set_switch_off_silently = lambda *args, **kwargs: MachineSession._set_switch_off_silently(
+        host, *args, **kwargs
+    )
     return host
 
 

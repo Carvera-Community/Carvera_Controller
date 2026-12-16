@@ -685,7 +685,9 @@ def test_video_download_md5_mismatch_keeps_the_file_and_warns(monkeypatch, tmp_p
 
     local_path = str(tmp_path / "clip.avi")
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        result = MachineSession.doDownload(root, "/sd/videos/clip.avi", local_path, show_progress=False, open_after=False)
+        result = MachineSession.doDownload(
+            root, "/sd/videos/clip.avi", local_path, show_progress=False, open_after=False
+        )
     for callback in scheduled:
         callback(0)
 
@@ -709,7 +711,9 @@ def test_singular_video_dir_md5_mismatch_is_the_same_known_issue(monkeypatch, tm
 
     local_path = str(tmp_path / "clip.avi")
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        result = MachineSession.doDownload(root, "/sd/video/clip.avi", local_path, show_progress=False, open_after=False)
+        result = MachineSession.doDownload(
+            root, "/sd/video/clip.avi", local_path, show_progress=False, open_after=False
+        )
 
     assert result > 0
     assert os.path.exists(local_path)

@@ -305,7 +305,9 @@ class CoordPopup(ModalView):
         app = App.get_running_app()
         if app is None:
             return
-        community_extout = bool(app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0"))
+        community_extout = bool(
+            app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0")
+        )
         z1 = app.session.model == "Z1"
         show_vacuum = app.session.model == "C1"
         _set_feature_row(self.ids.vacuum_switch_row, show_vacuum)
