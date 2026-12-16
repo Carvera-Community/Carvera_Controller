@@ -9,6 +9,7 @@ from kivy.config import Config
 from kivy.core.window import Window
 from kivy.uix.widget import Widget
 
+from carveracontroller.addons.pendant.pendant import Pendant
 from carveracontroller.CNC import CNC
 from carveracontroller.cnc_session import bind_cnc_vars, new_session_vars, reset_cnc_vars
 from carveracontroller.connections import (
@@ -21,7 +22,7 @@ from carveracontroller.connections import (
     widget_session,
 )
 from carveracontroller.Controller import Controller
-from carveracontroller.main import settings_bool_keys
+from carveracontroller.main import LightProperty, MachineSession, settings_bool_keys
 
 _ROOT_CONFIG = Path(__file__).resolve().parents[2] / "carveracontroller" / "controller_config.json"
 
@@ -245,3 +246,119 @@ def test_tab_bar_appears_for_a_second_connection_and_hides_when_it_closes():
         bind_cnc_vars(None)
         if host is not None:
             Window.unbind(on_request_close=host.on_request_close)
+
+
+def test_update_status_restores_the_callers_cnc_vars():
+    session = MachineSession.__new__(MachineSession)
+    session._cnc_vars = {"wx": 4.0}
+    visible = {"wx": 1.0}
+    seen = {}
+
+    def body(*_args):
+        seen["during"] = CNC.vars["wx"]
+
+    session._update_status_body = body
+    token = bind_cnc_vars(visible)
+    try:
+        session.updateStatus()
+        assert seen["during"] == 4.0
+        assert CNC.vars["wx"] == 1.0
+    finally:
+        reset_cnc_vars(token)
+
+
+def test_graph_sample_reads_this_connection_and_restores_the_caller():
+    session = MachineSession.__new__(MachineSession)
+    session._cnc_vars = {"curspindle": 12}
+    session._graph_samples = {}
+    session.graph_pane_open = False
+    other = {"curspindle": 99}
+    token = bind_cnc_vars(other)
+    try:
+        assert session._cnc_float("curspindle") == 12.0
+        session._update_graph_chart(0)
+        assert CNC.vars["curspindle"] == 99
+    finally:
+        reset_cnc_vars(token)
+
+
+def test_sessions_do_not_share_override_or_discovery_state():
+    first = MachineSession.__new__(MachineSession)
+    second = MachineSession.__new__(MachineSession)
+    first._isolate_shared_state()
+    second._isolate_shared_state()
+
+    first.control_list["feedrate_scale"][1] = 40
+    first.recent_remote_dir_list.append("/sd/one")
+    first.setting_change_list["laser"] = "1"
+
+    assert second.control_list["feedrate_scale"][1] == 100
+    assert second.recent_remote_dir_list == []
+    assert second.setting_change_list == {}
+    assert first.machine_detector is not second.machine_detector
+    assert type(first).control_list["feedrate_scale"][1] == 100
+
+
+def test_light_property_updates_each_connection_when_the_values_match():
+    class _LightHost(Widget):
+        light_state = LightProperty(False)
+
+    first = _LightHost()
+    second = _LightHost()
+    first._cnc_vars = {"sw_light": 1}
+    second._cnc_vars = {"sw_light": 1}
+    prop = _LightHost.light_state
+
+    prop.update_from_state(first)
+    prop.update_from_state(second)
+    assert first.light_state is True
+    assert second.light_state is True
+
+    first._cnc_vars["sw_light"] = 0
+    second._cnc_vars["sw_light"] = 0
+    prop.update_from_state(first)
+    prop.update_from_state(second)
+    assert first.light_state is False
+    assert second.light_state is False
+
+
+def test_motion_commands_use_this_controllers_coordinates():
+    controller = Controller(object(), lambda *_args: None)
+    controller._cnc_vars = {"wcox": 1.0, "wcoy": 2.0, "clearance_z": -3.0, "abort_requested": False}
+    other = {"wcox": 9.0, "wcoy": 8.0, "clearance_z": -1.0, "abort_requested": False}
+    sent = []
+    controller.sendGCode = sent.append
+    controller.executeCommand = sent.append
+    token = bind_cnc_vars(other)
+    try:
+        controller.gotoWCSHome()
+        controller.liftToClearance()
+        controller.abortCommand()
+    finally:
+        reset_cnc_vars(token)
+
+    assert "G53 G0 X1 Y2" in sent
+    assert any(line.startswith("G90 G53 G0 Z-3") for line in sent)
+    assert controller._cnc_vars["abort_requested"] is True
+    assert other["abort_requested"] is False
+
+
+def test_pendant_display_uses_the_controllers_vars():
+    vars_dict = {"wx": 3.0}
+
+    def noop(*_args):
+        return None
+
+    pendant = Pendant(
+        SimpleNamespace(_cnc_vars=vars_dict),
+        SimpleNamespace(vars={"wx": 9.0}),
+        None,
+        None,
+        noop,
+        noop,
+        noop,
+        noop,
+        noop,
+        noop,
+    )
+    assert pendant._cnc.vars is vars_dict

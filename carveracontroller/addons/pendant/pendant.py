@@ -93,7 +93,10 @@ class Pendant:
         update_ui_on_jog_stop: Callable[[], None] = None,
     ) -> None:
         self._controller = controller
-        self._cnc = cnc
+        # The display reads this object. The process-wide proxy follows whichever
+        # connection last refreshed the UI.
+        vars_dict = getattr(controller, "_cnc_vars", None)
+        self._cnc = _SessionVars(vars_dict) if isinstance(vars_dict, dict) else cnc
         self._feed_override = feed_override
         self._spindle_override = spindle_override
 

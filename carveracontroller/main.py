@@ -206,24 +206,29 @@ from carveracontroller.updater.platform import detect_platform
 
 # Custom Property to monitor CNC.vars["sw_light"] changes
 class LightProperty(BooleanProperty):
-    """Custom property that monitors CNC.vars['sw_light'] and converts it to a boolean"""
+    """Custom property that monitors one connection's ``sw_light`` and converts it to a boolean."""
 
     def __init__(self, defaultvalue=False, **kwargs):
         super().__init__(defaultvalue=defaultvalue, **kwargs)
-        self._light_value = 0
+        # One cache for every session that shares this property object.
+        self._light_by_obj = {}
         # Don't call update_from_state in __init__ since we don't have an obj yet
 
     def update_from_state(self, obj):
-        """Update the property value from CNC.vars['sw_light']"""
+        """Update the property value from this connection's ``sw_light``."""
         try:
-            current_value = CNC.vars.get("sw_light", 0)
-            if current_value != self._light_value:
-                self._light_value = current_value
-                # Convert to boolean: 1 = True (down), 0 = False (normal)
-                new_bool_value = current_value == 1
-                BooleanProperty.set(self, obj, new_bool_value)
+            vars_dict = getattr(obj, "_cnc_vars", None)
+            if isinstance(vars_dict, dict):
+                current_value = vars_dict.get("sw_light", 0)
+            else:
+                current_value = CNC.vars.get("sw_light", 0)
+            if current_value == self._light_by_obj.get(id(obj)):
+                return
+            self._light_by_obj[id(obj)] = current_value
+            # Convert to boolean: 1 = True (down), 0 = False (normal)
+            BooleanProperty.set(self, obj, current_value == 1)
 
-        except Exception as e:
+        except Exception:
             # If CNC.vars is not available yet, default to False
             BooleanProperty.set(self, obj, False)
 
@@ -305,7 +310,7 @@ from .CNC import (
     is_probe_tools_range,
     unit_scale_to_mm,
 )
-from .cnc_session import bind_cnc_vars, new_session_vars, reset_cnc_vars
+from .cnc_session import bind_cnc_vars, new_session_vars, reset_cnc_vars, use_session_vars
 from .connections import (
     ConnectionHost,
     allow_multiple_connections,
@@ -2969,12 +2974,30 @@ class MachineSession(RelativeLayout):
     jog_pendant_enable = StringProperty("normal")
     jog_pendant_text = StringProperty(tr._("No Pendant"))
 
+    def _isolate_shared_state(self):
+        """Give this connection its own copies of the mutable class attributes.
+
+        A second ``MachineSession`` would otherwise share feed overrides, the
+        discovery socket, and the remote-folder list with the first.
+        """
+        template = type(self).control_list
+        self.control_list = {key: list(value) for key, value in template.items()}
+        self.machine_detector = MachineDetector()
+        self.recent_remote_dir_list = []
+        self.recent_local_dir_list = []
+        self.common_local_dir_list = []
+        self.setting_change_list = {}
+        self.lines = []
+        self.tool_table = {}
+        self.tool_change_markers = []
+
     def __init__(self, ctl_version, connection_host=None, primary=True):
         self.connection_host = connection_host
         self.primary_session = primary
         # Status popups belong to the tab on screen. State itself stays on this object.
         self._foreground = primary or connection_host is None
         self._cnc_vars = new_session_vars()
+        self._isolate_shared_state()
         self.machine_model = ""
         self._community_firmware = False
         self._firmware_published = False
@@ -3371,6 +3394,15 @@ class MachineSession(RelativeLayout):
         if stop_syntax is not None:
             stop_syntax()
             self._stop_syntax_theme = None
+        stop_graph = getattr(self, "_stop_graph_theme", None)
+        if stop_graph is not None:
+            stop_graph()
+            self._stop_graph_theme = None
+        for clock_name in ("_graph_clock", "_progress_smooth_clock"):
+            clock = getattr(self, clock_name, None)
+            if clock is not None:
+                clock.cancel()
+                setattr(self, clock_name, None)
         shortcut_manager = getattr(self, "shortcut_manager", None)
         if shortcut_manager is not None:
             shortcut_manager.uninstall()
@@ -8136,9 +8168,16 @@ class MachineSession(RelativeLayout):
             controls.adjust_open = False
 
     # -----------------------------------------------------------------------
+    def _cnc_source(self):
+        """This connection's status dict, not whichever session the UI thread last bound."""
+        data = getattr(self, "_cnc_vars", None)
+        if isinstance(data, dict):
+            return data
+        return CNC.vars
+
     def _cnc_float(self, name):
         try:
-            value = CNC.vars.get(name, 0)
+            value = self._cnc_source().get(name, 0)
             if value is None:
                 return 0.0
             return float(value)
@@ -8159,7 +8198,7 @@ class MachineSession(RelativeLayout):
         viewer = getattr(self, "gcode_viewer", None)
         if viewer is None or not hasattr(viewer, "get_sim_mrr_at_playhead"):
             return mrr_graph_sample(None, 100.0)
-        ov = CNC.vars.get("OvFeed", 100) or 100
+        ov = self._cnc_source().get("OvFeed", 100) or 100
         try:
             ov = float(ov)
         except (TypeError, ValueError):
@@ -8168,12 +8207,13 @@ class MachineSession(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def _update_graph_chart(self, *_args):
-        for key, metric in GRAPH_METRICS_BY_KEY.items():
-            if not metric.visible or key not in self._graph_samples:
-                continue
-            self._graph_samples[key].append(self._graph_metric_sample(metric))
-        if self.graph_pane_open and not self.graph_updates_paused:
-            self._render_graph_chart()
+        with use_session_vars(getattr(self, "_cnc_vars", None)):
+            for key, metric in GRAPH_METRICS_BY_KEY.items():
+                if not metric.visible or key not in self._graph_samples:
+                    continue
+                self._graph_samples[key].append(self._graph_metric_sample(metric))
+            if self.graph_pane_open and not self.graph_updates_paused:
+                self._render_graph_chart()
 
     # -----------------------------------------------------------------------
     def _render_graph_chart(self):
@@ -8316,9 +8356,11 @@ class MachineSession(RelativeLayout):
         return True
 
     def updateStatus(self, *args):
-        vars_dict = getattr(self, "_cnc_vars", None)
-        if vars_dict is not None:
-            bind_cnc_vars(vars_dict)
+        """Refresh this connection, then restore the CNC vars the caller had bound."""
+        with use_session_vars(getattr(self, "_cnc_vars", None)):
+            self._update_status_body(*args)
+
+    def _update_status_body(self, *args):
         try:
             now = time.time()
             self.heartbeat_time = now
@@ -11124,7 +11166,11 @@ class MakeraApp(App):
         session = getattr(self, "session", None)
         state = session.state if session is not None else getattr(self, "state", NOT_CONNECTED)
         color = machine_state_color(state)
-        CNC.vars["color"] = color
+        vars_dict = getattr(session, "_cnc_vars", None)
+        if isinstance(vars_dict, dict):
+            vars_dict["color"] = color
+        else:
+            CNC.vars["color"] = color
         status.color = color
 
     def _controller_sessions(self):

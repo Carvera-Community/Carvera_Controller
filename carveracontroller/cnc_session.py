@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextvars
 import copy
 from collections.abc import Iterator, MutableMapping
+from contextlib import contextmanager
 
 _current: contextvars.ContextVar[dict | None] = contextvars.ContextVar("cnc_vars", default=None)
 _fallback: dict | None = None
@@ -76,3 +77,17 @@ def reset_cnc_vars(token) -> None:
     """Restore the binding captured by :func:`bind_cnc_vars`."""
     if token is not None:
         _current.reset(token)
+
+
+@contextmanager
+def use_session_vars(vars_dict: dict | None):
+    """Bind ``vars_dict`` for the block, then put the caller's binding back.
+
+    Status callbacks from a hidden connection run on the UI thread. Leaving
+    their binding in place makes the next click read that machine's coordinates.
+    """
+    token = bind_cnc_vars(vars_dict)
+    try:
+        yield
+    finally:
+        reset_cnc_vars(token)
