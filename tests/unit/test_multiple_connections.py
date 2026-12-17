@@ -17,6 +17,7 @@ from carveracontroller.connections import (
     allow_multiple_connections,
     connection_tab_title,
     session_is_connected,
+    session_machine_model,
     should_open_additional_session,
     tab_bar_visible,
     widget_session,
@@ -25,6 +26,15 @@ from carveracontroller.Controller import Controller
 from carveracontroller.main import LightProperty, MachineSession, settings_bool_keys
 
 _ROOT_CONFIG = Path(__file__).resolve().parents[2] / "carveracontroller" / "controller_config.json"
+
+
+def test_session_machine_model_comes_from_the_connection():
+    detected = SimpleNamespace(machine_model="Z1", model="C1")
+    published = SimpleNamespace(machine_model="", model="CA1")
+    assert session_machine_model(detected) == "Z1"
+    assert session_machine_model(published) == "CA1"
+    assert session_machine_model(SimpleNamespace()) == ""
+    assert session_machine_model(None) == ""
 
 
 def test_allow_multiple_connections_defaults_off():

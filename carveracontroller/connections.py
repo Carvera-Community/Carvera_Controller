@@ -89,6 +89,17 @@ def visible_machine(app):
     return session if session is not None else app
 
 
+def session_machine_model(session) -> str:
+    """Model name for this connection, such as C1, CA1, or Z1.
+
+    Detection stores the name on the connection. ``model`` is the copy the
+    visible tab publishes. The app itself does not have a model.
+    """
+    if session is None:
+        return ""
+    return (getattr(session, "machine_model", "") or getattr(session, "model", "") or "").strip()
+
+
 def widget_session(widget):
     """The connection that owns ``widget``.
 

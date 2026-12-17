@@ -19,7 +19,7 @@ from kivy.uix.recycleview.views import RecycleDataViewBehavior
 from kivy.utils import platform as kivy_platform
 
 from carveracontroller.config_store import config_write_one
-from carveracontroller.connections import visible_machine
+from carveracontroller.connections import session_machine_model, visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.action_button import PopupActionButton
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
@@ -395,7 +395,7 @@ class UpgradePopup(ModalView):
             makera is not None and (getattr(makera, "uploading", False) or getattr(makera, "downloading", False))
         )
         backup_supported = kivy_platform not in ("android", "ios")
-        machine_model = getattr(app, "model", "") if app is not None else ""
+        machine_model = session_machine_model(visible_machine(app)) if app is not None else ""
         return firmware_actions(
             release,
             connected=connected,

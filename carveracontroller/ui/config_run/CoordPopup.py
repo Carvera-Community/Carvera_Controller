@@ -546,14 +546,17 @@ class CoordPopup(ModalView):
                 + "%g " % (round(self.config["leveling"]["yp_offset"], 4))
             )
 
+    def _visible_session(self):
+        return visible_machine(App.get_running_app())
+
     def _zprobe_controls_allowed(self):
-        app = App.get_running_app()
-        lasering = bool(app and getattr(app, "lasering", False))
+        machine = self._visible_session()
+        lasering = bool(machine and getattr(machine, "lasering", False))
         return self.mode in ("Run", "ZProbe", "Leveling") and not lasering
 
     def on_zprobe_checkbox(self, active):
-        app = App.get_running_app()
-        has_4axis = bool(app and getattr(app, "has_4axis", False))
+        machine = self._visible_session()
+        has_4axis = bool(machine and getattr(machine, "has_4axis", False))
         allowed = self._zprobe_controls_allowed()
         self.lb_zprobe.disabled = not active or not allowed
         self.btn_zprobe.disabled = not active or has_4axis or not allowed
@@ -563,8 +566,8 @@ class CoordPopup(ModalView):
         self.toggle_config()
 
     def on_leveling_checkbox(self, active):
-        app = App.get_running_app()
-        has_4axis = bool(app and getattr(app, "has_4axis", False))
+        machine = self._visible_session()
+        has_4axis = bool(machine and getattr(machine, "has_4axis", False))
         leveling_allowed = self.mode in ("Run", "Leveling") and not has_4axis
         self.lb_leveling.disabled = not active or not leveling_allowed
         self.btn_leveling.disabled = not active or not leveling_allowed

@@ -23,6 +23,7 @@ from kivy.uix.widget import Widget
 from kivy.utils import platform
 
 from carveracontroller.config_store import config_write_one
+from carveracontroller.connections import visible_machine, widget_session
 from carveracontroller.translation import tr
 from carveracontroller.ui.file_sim_info.summary import FileSimSummary, summarize_file_sim
 
@@ -1666,7 +1667,7 @@ class GCodeViewer(Widget):
         raw_linenumbers = list(self.raw_linenumbers)
         raw_feed_rates = list(self.raw_feed_rates)
         angles = list(self.angles_of_vertices)
-        limits = _axis_limits_from_app() or dict(DEFAULT_AXIS_LIMITS)
+        limits = _axis_limits_from_app(self) or dict(DEFAULT_AXIS_LIMITS)
         viewer = self
         PROGRESS_INTERVAL = 100 if show_progress else 0
 
@@ -2846,9 +2847,9 @@ class GCodeViewer(Widget):
         if self._stock_simulator is None:
             return
         # tool_unit_scale only (not move_scale_by_positon): carving is mm WCS.
-        app = App.get_running_app()
-        has_4axis = bool(app is not None and getattr(app, "has_4axis", False))
-        has_off_axis_y = bool(app is not None and getattr(app, "has_off_axis_y", False))
+        owner = _session_owner(self)
+        has_4axis = bool(owner is not None and getattr(owner, "has_4axis", False))
+        has_off_axis_y = bool(owner is not None and getattr(owner, "has_off_axis_y", False))
         self._stock_simulator.set_toolpath(
             self.raw_positions,
             self.vertex_types,
@@ -2860,7 +2861,7 @@ class GCodeViewer(Widget):
             has_off_axis_y=has_off_axis_y,
             speeds=self.raw_spindle_speeds,
             feeds=self.raw_feed_rates,
-            axis_limits=_axis_limits_from_app(),
+            axis_limits=_axis_limits_from_app(self),
         )
 
     def get_sim_mrr_at_playhead(self) -> float | None:
@@ -2873,9 +2874,9 @@ class GCodeViewer(Widget):
 
     def sim_summary_key(self) -> tuple:
         """Cheap key that changes whenever ``sim_file_summary()`` could return something new."""
-        app = App.get_running_app()
-        remote = getattr(app, "selected_remote_filename", "") if app is not None else ""
-        local = getattr(app, "selected_local_filename", "") if app is not None else ""
+        owner = _session_owner(self)
+        remote = getattr(owner, "selected_remote_filename", "") if owner is not None else ""
+        local = getattr(owner, "selected_local_filename", "") if owner is not None else ""
         sim = self._stock_simulator
         mrr_version = None
         if self.simulate_cut and sim is not None and sim.enabled:
@@ -2891,12 +2892,9 @@ class GCodeViewer(Widget):
         )
 
     def sim_file_summary(self) -> FileSimSummary:
-        app = App.get_running_app()
-        remote = ""
-        local = ""
-        if app is not None:
-            remote = getattr(app, "selected_remote_filename", "") or ""
-            local = getattr(app, "selected_local_filename", "") or ""
+        owner = _session_owner(self)
+        remote = (getattr(owner, "selected_remote_filename", "") or "") if owner is not None else ""
+        local = (getattr(owner, "selected_local_filename", "") or "") if owner is not None else ""
         mrr = None
         sim = self._stock_simulator
         if self.simulate_cut and sim is not None and sim.enabled:
@@ -2908,7 +2906,7 @@ class GCodeViewer(Widget):
             line_times=self.line_times or None,
             feeds=self.raw_feed_rates,
             angles=self.angles_of_vertices,
-            axis_limits=_axis_limits_from_app(),
+            axis_limits=_axis_limits_from_app(self),
             vertex_types=self.vertex_types,
             tools=self.raw_tools,
             tool_table=self.tool_table,
@@ -3337,15 +3335,25 @@ def _axis_limits_from_settings(setting_list):
     return {"x": x, "y": y, "z": z, "a": a, "seek": seek}
 
 
-def _axis_limits_from_app():
+def _session_owner(widget):
+    """The connection that owns ``widget``, or the one on screen."""
+    if widget is not None:
+        owner = widget_session(widget)
+        if owner is not None:
+            return owner
+    return visible_machine(App.get_running_app())
+
+
+def _axis_limits_from_app(widget=None):
     """Machine max rates from config, or C1 defaults when config is missing."""
-    app = App.get_running_app()
     setting_list = None
-    if app is not None:
-        setting_list = getattr(app, "setting_list", None)
-        if not setting_list:
-            root = getattr(app, "root", None)
-            setting_list = getattr(root, "setting_list", None)
+    owner = _session_owner(widget)
+    if owner is not None:
+        setting_list = getattr(owner, "setting_list", None)
+    if not setting_list:
+        app = App.get_running_app()
+        root = getattr(app, "root", None) if app is not None else None
+        setting_list = getattr(root, "setting_list", None)
     return _axis_limits_from_settings(setting_list) or dict(DEFAULT_AXIS_LIMITS)
 
 

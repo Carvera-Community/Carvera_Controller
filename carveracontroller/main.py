@@ -315,6 +315,7 @@ from .connections import (
     ConnectionHost,
     allow_multiple_connections,
     session_is_connected,
+    session_machine_model,
     should_open_additional_session,
     visible_machine,
     widget_session,
@@ -3889,8 +3890,7 @@ class MachineSession(RelativeLayout):
         """CAM-header stock if present, otherwise toolpath AABB estimate."""
         metadata = getattr(self, "cam_metadata", None) or CamMetadata.empty()
         viewer = getattr(self, "gcode_viewer", None)
-        app = App.get_running_app()
-        rotary = bool(app is not None and getattr(app, "has_4axis", False))
+        rotary = bool(self.has_4axis)
         feed_z_max_mm = None
         if viewer is not None:
             if rotary:
@@ -7075,7 +7075,7 @@ class MachineSession(RelativeLayout):
         if app is None or self.state != "Idle" or self.uploading or self.downloading:
             self.show_message_popup(tr._("The machine must be idle to install firmware."), False)
             return
-        machine_model = getattr(app, "model", "")
+        machine_model = session_machine_model(self)
         if not firmware_one_click_supported(machine_model):
             self.show_message_popup(
                 tr._("One-click firmware install is only supported on C1, CA1, and Z1."),
@@ -7186,9 +7186,8 @@ class MachineSession(RelativeLayout):
         self.uploadLocalFile(filepath, firmware=True)
 
     def _firmware_plan(self, filepath=None):
-        app = App.get_running_app()
         return firmware_install_plan(
-            getattr(app, "model", "") if app is not None else "",
+            session_machine_model(self),
             filepath,
             wifi_address=getattr(self.controller, "connection_address", ""),
         )
@@ -8192,8 +8191,7 @@ class MachineSession(RelativeLayout):
         return self._cnc_float(metric.cnc_var)
 
     def _graph_mrr_sample(self):
-        app = App.get_running_app()
-        if not (app and getattr(app, "playing", False)):
+        if not self.playing:
             return mrr_graph_sample(None, 100.0)
         viewer = getattr(self, "gcode_viewer", None)
         if viewer is None or not hasattr(viewer, "get_sim_mrr_at_playhead"):
@@ -9367,12 +9365,12 @@ class MachineSession(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def load_machine_config(self):
-        app = App.get_running_app()
         panels = self.config_popup.settings_panel.interface.content.panels
 
         # Filter panels that are bound to the machine config
         machine_panels = [panel for panel in panels.values() if panel.config is self.config]
-        same_model = bool(machine_panels) and self.machine_settings_model == getattr(app, "model", None)
+        model_name = session_machine_model(self)
+        same_model = bool(machine_panels) and self.machine_settings_model == model_name
 
         if same_model:
             # already have panels, update data
@@ -9510,7 +9508,7 @@ class MachineSession(RelativeLayout):
                 self.config_popup.settings_panel.add_json_panel(
                     "Machine - Backup", self.config, data=json.dumps(backup_config)
                 )
-            self.machine_settings_model = self.model
+            self.machine_settings_model = session_machine_model(self)
         return True
 
     # -----------------------------------------------------------------------
