@@ -19,7 +19,7 @@ from kivy.uix.widget import Widget
 
 from carveracontroller.addons.tool_visualization.icon_builder import build_tool_legend_icon, build_tool_tooltip_icon
 from carveracontroller.addons.tool_visualization.tooltip_builder import format_tool_tooltip, format_tool_type_label
-from carveracontroller.addons.tooltips.Tooltips import ToolTipButton, is_blocked_by_modal
+from carveracontroller.addons.tooltips.Tooltips import ToolTipButton, is_blocked_by_modal, unbind_tooltip_mouse
 from carveracontroller.CNC import LASER_TOOL_NUMBER, PROBE_3D_TOOL_NUMBER, ZPROBE_TOOL_NUMBER
 from carveracontroller.GcodeViewer import (
     COLOR_SCHEME_BY_SPEED,
@@ -322,10 +322,7 @@ class _RowHoverToolTip(ToolTipButton):
         if parent is None:
             Clock.unschedule(self.display_tooltip)
             self.close_tooltip()
-            try:
-                Window.unbind(mouse_pos=self.on_mouse_pos)
-            except Exception:
-                pass
+            unbind_tooltip_mouse(self)
 
     def collide_point(self, x, y):
         parent = self.parent
