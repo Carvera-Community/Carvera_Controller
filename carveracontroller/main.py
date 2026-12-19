@@ -7754,7 +7754,6 @@ class Makera(RelativeLayout):
     def _init_graph_chart(self):
         fs = dp(8) * 1.2
         fig, ax1 = plt.subplots(1, 1)
-        fig.set_tight_layout({"pad": 0.4})
         ax2 = ax1.twinx()
 
         (self._graph_line1,) = ax1.plot([], [], linewidth=1.5)
@@ -7778,7 +7777,9 @@ class Makera(RelativeLayout):
         # them. The hover chip is moved onto the overlay; leaving it in the plot's
         # BoxLayout would steal width from the chart.
         self.graph_chart.auto_cursor = True
+        self.graph_chart._freeze_layout_after_draw = True
         self.graph_chart.figure = fig
+        self.graph_chart.request_layout()
         self.graph_chart.xmin = -self.graph_time_range
         self.graph_chart.xmax = 0
         self._attach_graph_hover()
@@ -7823,6 +7824,7 @@ class Makera(RelativeLayout):
                 child.text_color = text
             self._apply_graph_hover_line_color(hover, tuple(theme.graph_cursor))
         self._style_graph_axes()
+        self.graph_chart.request_layout()
         self._render_graph_chart()
 
     def _style_graph_axes(self):
@@ -7867,6 +7869,7 @@ class Makera(RelativeLayout):
         self._graph_samples = self._make_graph_samples(self._graph_samples if keep_samples else None)
         if self.graph_chart is not None:
             self.graph_chart.xmin = -self.graph_time_range
+            self.graph_chart.request_layout()
         clock = getattr(self, "_graph_clock", None)
         if clock is not None:
             clock.cancel()
@@ -7883,6 +7886,7 @@ class Makera(RelativeLayout):
         self._persist_graph_options()
         self._sync_graph_hover_labels()
         self._style_graph_axes()
+        self.graph_chart.request_layout()
         self._render_graph_chart()
 
     def _sync_graph_hover_labels(self):
@@ -8036,8 +8040,7 @@ class Makera(RelativeLayout):
         self.graph_chart.xmin = -self.graph_time_range
         self._render_graph_line(self._graph_line1, self.graph_line1_metric, times, "ymin", "ymax")
         self._render_graph_line(self._graph_line2, self.graph_line2_metric, times, "ymin2", "ymax2")
-        self.graph_chart.home()
-        self.graph_chart.refresh_hover()
+        self.graph_chart.draw_series()
 
     def save_monitoring_graph(self):
         """Ask for a folder, then write the current chart image and a CSV of samples."""
