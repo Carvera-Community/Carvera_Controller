@@ -32,6 +32,10 @@ _HOST_FIELDS = frozenset(
     }
 )
 
+# Building a Controller holds the UI thread for a moment. Wait one beat so the
+# announcement popup is on screen before the freeze starts.
+ADDITIONAL_BUILD_DELAY = 0.1
+
 
 def allow_multiple_connections() -> bool:
     """True when Settings lets the user open another machine while one is connected."""
@@ -194,6 +198,8 @@ class ConnectionHost(FloatLayout):
         object.__setattr__(self, "sessions", [])
         object.__setattr__(self, "active", None)
         object.__setattr__(self, "_tabs", {})
+        object.__setattr__(self, "_additional_building", False)
+        object.__setattr__(self, "_additional_build_event", None)
         super().__init__(**kwargs)
         self.tab_bar = BoxLayout(orientation="horizontal", size_hint_y=None, height=0, spacing=dp(4))
         self.body = FloatLayout()
@@ -241,24 +247,20 @@ class ConnectionHost(FloatLayout):
         return object.__getattribute__(self, name)
 
     def on_request_close(self, *args):
-        self.stop_spare()
+        self.cancel_additional_build()
         sessions = list(self.sessions)
         last = len(sessions) - 1
         for index, session in enumerate(sessions):
             session.shutdown_session(save_window=index == last)
         return False
 
-    def stop_spare(self):
-        """Stop a Controller that was built ahead of time and is not on a tab yet."""
-        spare = getattr(self, "_spare", None)
-        self._spare = None
-        self._pending_starts = []
-        if spare is None:
-            return
-        if hasattr(spare, "shutdown_session"):
-            spare.shutdown_session(save_window=False)
-        elif hasattr(spare, "stop_run"):
-            spare.stop_run()
+    def cancel_additional_build(self):
+        """Drop a queued additional-connection build, e.g. while the window closes."""
+        event = self._additional_build_event
+        self._additional_build_event = None
+        self._additional_building = False
+        if event is not None:
+            event.cancel()
 
     def add_session(self, primary=False):
         session = self.session_factory(self, primary)
@@ -267,44 +269,50 @@ class ConnectionHost(FloatLayout):
         self._rebuild_tabs()
         return session
 
-    def prepare_spare(self):
-        """Build the next Controller off the connect click, if multiple connections are allowed."""
-        if not allow_multiple_connections():
-            return
-        if getattr(self, "_spare", None) is not None or getattr(self, "_spare_building", False):
-            return
-        self._spare_building = True
-        Clock.schedule_once(self._build_spare, 0)
+    def open_additional(self, start):
+        """Show another Controller tab and run ``start(session)`` on it.
 
-    def _build_spare(self, _dt):
+        The Controller is built on demand and announced first, because the
+        build holds the UI thread. A request that arrives while one is already
+        queued is dropped.
+        """
+        if self._additional_building:
+            return
+        self._additional_building = True
+        active = self.active
+        if active is not None:
+            active.progressStart(tr._("Preparing a new connection..."), None)
+        self._additional_build_event = Clock.schedule_once(
+            lambda _dt: self._build_and_adopt(_dt, start, active),
+            ADDITIONAL_BUILD_DELAY,
+        )
+
+    def _build_and_adopt(self, _dt, start, announced):
         active = self.active
         session = None
         try:
             session = self.session_factory(self, False)
             session._foreground = False
-            self._spare = session
+        except Exception:
+            logger.exception("Could not build the additional connection")
         finally:
-            self._spare_building = False
+            self._additional_building = False
             if active is not None and self.active is active:
+                # Construction binds the new Controller's state; give it back
+                # to the tab on screen so nothing changes mid-build.
                 active._foreground = True
                 bind_cnc_vars(active._cnc_vars)
-        pending = getattr(self, "_pending_starts", None) or []
-        self._pending_starts = []
-        if session is not None and pending:
-            self._spare = None
-            self._adopt_session(session, pending[0])
-
-    def open_additional(self, start):
-        """Show another Controller tab and run ``start(session)`` on it."""
-        spare = getattr(self, "_spare", None)
-        if spare is not None:
-            self._spare = None
-            self._adopt_session(spare, start)
-            Clock.schedule_once(lambda dt: self.prepare_spare(), 0.5)
-            return spare
-        self._pending_starts = [*getattr(self, "_pending_starts", []), start]
-        self.prepare_spare()
-        return None
+        if session is None:
+            if announced is not None:
+                announced._schedule_progress_finish(0)
+            return None
+        self._adopt_session(session, start)
+        # _adopt_session scheduled start() at delay 0; queue the announcement
+        # close behind it so the new tab's own popup takes over first. The WiFi
+        # path opens no popup, so the announcement has to close either way.
+        if announced is not None:
+            announced._schedule_progress_finish(0)
+        return session
 
     def _adopt_session(self, session, start):
         self.sessions.append(session)

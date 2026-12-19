@@ -9,6 +9,7 @@ from kivy.config import Config
 from kivy.core.window import Window
 from kivy.uix.widget import Widget
 
+from carveracontroller import connections
 from carveracontroller.addons.pendant.pendant import Pendant
 from carveracontroller.CNC import CNC
 from carveracontroller.cnc_session import bind_cnc_vars, new_session_vars, reset_cnc_vars
@@ -155,6 +156,9 @@ class _FakeSession(Widget):
         self.controller = SimpleNamespace(stream=None, _connecting=False, connection_type=1, connection_address="")
         self.updates = 0
         self.closed = False
+        self._progress_epoch = 0
+        self.progress_open = False
+        self.progress_text = ""
 
     def updateStatus(self):
         self.updates += 1
@@ -165,25 +169,96 @@ class _FakeSession(Widget):
     def stop_run(self):
         return None
 
+    def progressStart(self, text, cancel_func, *args):
+        self._progress_epoch += 1
+        self.progress_text = text
+        self.progress_open = True
 
-def test_closing_stops_a_prebuilt_connection_that_has_no_tab():
+    def _schedule_progress_finish(self, delay=0):
+        epoch = self._progress_epoch
+
+        def finish(_dt):
+            if epoch == self._progress_epoch:
+                self.progress_open = False
+
+        Clock.schedule_once(finish, delay)
+
+
+def test_cancelling_drops_a_queued_additional_build(monkeypatch):
+    monkeypatch.setattr(connections, "ADDITIONAL_BUILD_DELAY", 0)
+    built = []
+
+    def factory(_host, _primary):
+        session = _FakeSession()
+        built.append(session)
+        return session
+
+    host = None
+    try:
+        host = ConnectionHost(factory)
+        host.open_additional(lambda _session: None)
+        assert host._additional_building is True
+
+        host.cancel_additional_build()
+
+        Clock.tick()
+        Clock.tick()
+        assert len(built) == 1
+        assert len(host.sessions) == 1
+        assert host._additional_building is False
+    finally:
+        bind_cnc_vars(None)
+        if host is not None:
+            Window.unbind(on_request_close=host.on_request_close)
+
+
+def test_open_additional_builds_on_demand_and_announces_the_wait(monkeypatch):
+    monkeypatch.setattr(connections, "ADDITIONAL_BUILD_DELAY", 0)
     host = None
     try:
         host = ConnectionHost(lambda _host, _primary: _FakeSession())
-        spare = _FakeSession()
-        spare.stopped = False
+        first = host.sessions[0]
+        started = []
 
-        def stop_run():
-            spare.stopped = True
+        def start(session):
+            started.append(session)
+            session.progressStart("Connecting", None)
 
-        spare.stop_run = stop_run
-        spare.shutdown_session = lambda save_window=False: spare.stop_run()
-        host._spare = spare
+        host.open_additional(start)
+        # Nothing is built or shown until the queued build fires.
+        assert len(host.sessions) == 1
+        assert host._additional_building is True
+        assert first.progress_open is True
+        assert first.progress_text == "Preparing a new connection..."
 
-        host.stop_spare()
+        Clock.tick()  # build and adopt; queues start() and the popup close
+        Clock.tick()  # start runs, then the announcement closes behind it
+        assert len(host.sessions) == 2
+        assert started == [host.sessions[1]]
+        assert host.active is host.sessions[1]
+        assert first.progress_open is False
+        assert host.sessions[1].progress_open is True
+    finally:
+        bind_cnc_vars(None)
+        if host is not None:
+            Window.unbind(on_request_close=host.on_request_close)
 
-        assert spare.stopped is True
-        assert host._spare is None
+
+def test_duplicate_open_additional_requests_are_dropped_while_building(monkeypatch):
+    monkeypatch.setattr(connections, "ADDITIONAL_BUILD_DELAY", 0)
+    started = []
+    host = None
+    try:
+        host = ConnectionHost(lambda _host, _primary: _FakeSession())
+        host.open_additional(lambda session: started.append(session))
+        host.open_additional(lambda session: started.append(session))
+        assert host._additional_building is True
+
+        Clock.tick()
+        Clock.tick()
+        assert len(host.sessions) == 2
+        assert started == [host.sessions[1]]
+        assert host._additional_building is False
     finally:
         bind_cnc_vars(None)
         if host is not None:

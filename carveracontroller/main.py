@@ -4395,9 +4395,6 @@ class MachineSession(RelativeLayout):
             self.comports_drop_down.add_widget(btn)
         self.comports_drop_down.unbind(on_select=self.usb_event)
         self.comports_drop_down.bind(on_select=self.usb_event)
-        host = getattr(self, "connection_host", None)
-        if host is not None:
-            host.prepare_spare()
         self.comports_drop_down.open(button)
 
     def manually_input_usb_device(self):
@@ -4711,9 +4708,6 @@ class MachineSession(RelativeLayout):
         self.wifi_conn_drop_down.add_widget(btn)
         self.wifi_conn_drop_down.open(button)
         self.machine_detector.query_for_machines()
-        host = getattr(self, "connection_host", None)
-        if host is not None:
-            host.prepare_spare()
         Clock.schedule_interval(self.load_machine_list, 0.1)
 
     def load_machine_list(self, *args):
@@ -4760,9 +4754,6 @@ class MachineSession(RelativeLayout):
         self.input_popup.open(self)
         self.wifi_conn_drop_down.dismiss()
         self.status_drop_down.dismiss()
-        host = getattr(self, "connection_host", None)
-        if host is not None:
-            host.prepare_spare()
 
     def manually_open_wifi(self):
         ip = self.input_popup.txt_content.text.strip()
@@ -4770,9 +4761,6 @@ class MachineSession(RelativeLayout):
         if not ip:
             return False
         self.store_machine_address(ip)
-        host = getattr(self, "connection_host", None)
-        if host is not None:
-            host.prepare_spare()
         self.openWIFI(ip)
 
     def store_machine_address(self, address):
@@ -11180,11 +11168,11 @@ class MakeraApp(App):
         return sessions or [root]
 
     def on_stop(self):
-        # A prebuilt extra Controller is not in the tab list. Its thread would
-        # keep the process alive after the window closes.
-        stop_spare = getattr(self.root, "stop_spare", None)
-        if stop_spare is not None:
-            stop_spare()
+        # A queued additional-connection build would construct a Controller
+        # with a serial monitor thread after the window is gone.
+        cancel_build = getattr(self.root, "cancel_additional_build", None)
+        if cancel_build is not None:
+            cancel_build()
         # Cancel any ongoing reconnection attempts to prevent hanging
         for session in self._controller_sessions():
             controller = getattr(session, "controller", None)
@@ -11222,11 +11210,6 @@ class MakeraApp(App):
 
         Clock.schedule_interval(update_viewport_with_counter, 0.25)
 
-        if allow_multiple_connections():
-            # Build the next Controller after the window is up, so Connect does not
-            # construct it on the click that opens the machine.
-            Clock.schedule_once(lambda dt: self._prepare_extra_connection(), 0.5)
-
         if kivy_platform == "ios":
             # UIKit may not have laid out the key window yet on the first tick,
             # so the early query returns zeros — re-query after a short delay
@@ -11234,11 +11217,6 @@ class MakeraApp(App):
             Clock.schedule_once(self._update_safe_area_padding, 0)
             Clock.schedule_once(self._update_safe_area_padding, 0.5)
             Window.bind(on_resize=lambda *a: self._update_safe_area_padding())
-
-    def _prepare_extra_connection(self, *_args):
-        prepare = getattr(self.root, "prepare_spare", None)
-        if prepare is not None:
-            prepare()
 
     def _update_safe_area_padding(self, *args):
         try:
