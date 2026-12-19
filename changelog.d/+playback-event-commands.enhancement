@@ -1,1 +1,1 @@
-Optional shell commands that run on the controller computer when file playback starts, succeeds, or fails/is cancelled (desktop only). Configured in the Controller settings.
+Optional shell commands that run on the controller computer when file playback starts, pauses for a manual tool change, succeeds, or fails/is cancelled (desktop only). Configured in the Controller settings.
