@@ -1,13 +1,12 @@
 """Shared icon button used by popups and dialogs."""
 
 from kivy.app import App
-from kivy.core.window import Window
 from kivy.factory import Factory
 from kivy.graphics import Color, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, StringProperty
 
-from carveracontroller.addons.tooltips.Tooltips import ToolTipButton
+from carveracontroller.addons.tooltips.Tooltips import ToolTipButton, unbind_tooltip_mouse
 
 
 class PopupActionButton(ToolTipButton):
@@ -108,7 +107,7 @@ class PopupActionButton(ToolTipButton):
     def on_parent(self, _instance, parent):
         if parent is None:
             self.close_tooltip()
-            Window.unbind(mouse_pos=self.on_mouse_pos)
+            unbind_tooltip_mouse(self)
             self._unbind_theme()
         else:
             self._bind_theme()

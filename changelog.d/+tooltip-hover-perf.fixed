@@ -1,0 +1,1 @@
+Tooltip checking evaluated against all UI widgets during mouse movement. Now only runs if a tooltip is available on the element.
