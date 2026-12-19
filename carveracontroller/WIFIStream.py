@@ -71,7 +71,9 @@ class MachineDetector:
             self.machine_list = []
             self.machine_name_list = []
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.sock.settimeout(1)
+            # Non-blocking: check_for_responses() drains pending datagrams instead
+            # of waiting on recvfrom, which would stall the UI thread.
+            self.sock.setblocking(False)
             self.sock.bind((UDP_IP, UDP_PORT))
             self.t = self.tr = time.time()
         except:
@@ -80,18 +82,30 @@ class MachineDetector:
     def check_for_responses(self):
         try:
             if self.t - self.tr < 3:
-                fields = []
-                try:
-                    data, addr = self.sock.recvfrom(128)  # buffer size is 1024 bytes
-                    fields = data.decode("utf-8").split(",")
-                except:
-                    pass
-                if len(fields) > 3 and fields[0] not in self.machine_name_list:
-                    self.machine_name_list.append(fields[0])
-                    self.machine_list.append(
-                        {"machine": fields[0], "ip": fields[1], "port": int(fields[2]), "busy": fields[3] == "1"}
-                    )
-                    print(self.machine_list[-1])
+                # Drain every datagram that has arrived since the last poll. The
+                # socket is non-blocking, so recvfrom raises OSError once the queue
+                # is empty; a blocking read would freeze the UI thread for the whole
+                # timeout whenever no machine answers.
+                while True:
+                    try:
+                        data, addr = self.sock.recvfrom(128)
+                    except OSError:
+                        break
+                    try:
+                        fields = data.decode("utf-8").split(",")
+                        if len(fields) > 3 and fields[0] not in self.machine_name_list:
+                            machine = {
+                                "machine": fields[0],
+                                "ip": fields[1],
+                                "port": int(fields[2]),
+                                "busy": fields[3] == "1",
+                            }
+                            self.machine_name_list.append(fields[0])
+                            self.machine_list.append(machine)
+                            print(self.machine_list[-1])
+                    except ValueError:
+                        # Malformed datagram (bad UTF-8 or non-numeric port); skip it.
+                        continue
                 self.t = time.time()
                 return None
             self.sock.close()
