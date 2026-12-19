@@ -4594,8 +4594,12 @@ class MachineSession(RelativeLayout):
             {"carvera": {"usb_device_id": vid_pid, "usb_serial": (serial or legacy_serial or "").strip()}}
         )
 
-    def _store_usb_device_id_for_path(self, device_path):
-        for entry in Utils.list_identifiable_usb_devices():
+    def _store_usb_device_id_for_path(self, device_path, entries=None):
+        """Record VID:PID + serial for ``device_path``. Reuse an already-built device
+        list via ``entries`` to avoid re-scanning USB (the scan is the slow part)."""
+        if entries is None:
+            entries = Utils.list_identifiable_usb_devices()
+        for entry in entries:
             if Utils.same_usb_device_path(entry["device_path"], device_path):
                 self._store_usb_device_identity(entry["device_id"], entry["serial"])
                 return
@@ -9166,10 +9170,13 @@ class MachineSession(RelativeLayout):
         self._usb_connect_in_progress = True
         self.heartbeat_time = time.time()
         self.status_drop_down.select("")
+        # Scan USB once: the identity store and the progress label both need the
+        # matching entry, and the scan is the slow part of connecting.
+        entries = Utils.list_identifiable_usb_devices()
         # Keep VID:PID + serial in sync even when reconnecting by resolved path.
-        self._store_usb_device_id_for_path(device)
+        self._store_usb_device_id_for_path(device, entries)
         label = device
-        for entry in Utils.list_identifiable_usb_devices():
+        for entry in entries:
             if Utils.same_usb_device_path(entry["device_path"], device):
                 label = entry["label"]
                 break
