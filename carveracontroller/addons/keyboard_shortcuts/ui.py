@@ -226,7 +226,7 @@ class SettingKeyboardShortcuts(SettingItem):
             layout.add_widget(section)
 
         app = App.get_running_app()
-        if app is not None:
+        if app is not None and hasattr(app, "invert_y_axis_jogging"):
             app.bind(invert_y_axis_jogging=self._on_invert_y_axis_jogging)
 
         footer = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(8))

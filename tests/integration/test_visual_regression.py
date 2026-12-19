@@ -119,7 +119,7 @@ class TestConnectedIdleState:
     def test_settings_popup(self, kivy_app, connected_idle_state, update_references):
         name = "connected_idle_settings_popup"
         kivy_app.root.content.current = "Control"
-        App.get_running_app().model = "C1"
+        App.get_running_app().session.model = "C1"
         kivy_app.root.config_loaded = True
         # Pre-populate setting_list with defaults from config JSON so
         # load_machine_config doesn't fail on missing keys

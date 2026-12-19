@@ -40,17 +40,25 @@ def _ensure_app_attr(app, name, prop, value):
     setattr(app, name, value)
 
 
+class _HudMachine(Widget):
+    show_gcode_ctl_bar = BooleanProperty(True)
+
+
 @pytest.fixture
 def sim_hud_kv():
     app = App.get_running_app()
     if app is None:
         app = _HudTestApp()
-    _ensure_app_attr(app, "show_gcode_ctl_bar", BooleanProperty(True), True)
     _ensure_app_attr(app, "show_tooltips", BooleanProperty(True), True)
     _ensure_app_attr(app, "tooltip_delay", NumericProperty(0), 0)
     _ensure_app_attr(app, "theme", ObjectProperty(None, rebind=True), Theme())
     if app.theme is None:
         app.theme = Theme()
+    previous_session = getattr(app, "session", None)
+    if previous_session is None or not hasattr(previous_session, "show_gcode_ctl_bar"):
+        if hasattr(app, "properties") and "session" not in app.properties():
+            app.apply_property(session=ObjectProperty(None, allownone=True, rebind=True))
+        app.session = _HudMachine()
     for rel in ("addons/tooltips/Tooltips.kv", "ui/SimStatsHud.kv"):
         path = str(_ROOT / rel)
         if path not in Builder.files:

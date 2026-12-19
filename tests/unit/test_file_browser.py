@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from carveracontroller.Controller import LOAD_DIR
-from carveracontroller.main import Makera, transfer_confirm_message
+from carveracontroller.main import MachineSession, transfer_confirm_message
 from carveracontroller.ui.file_browser.FileBrowserPopup import FileBrowserPopup
 from carveracontroller.ui.file_browser.sources import (
     ICON_FILE,
@@ -349,7 +349,7 @@ def test_machine_listing_callback_matches_requires_scoped_path():
 
 
 def _machine_ls_host():
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root._machine_ls_lock = threading.Lock()
     root._machine_ls_wanted_path = None
     root._machine_ls_sent_path = None
@@ -383,8 +383,8 @@ class _ImmediateThread:
 def test_request_machine_ls_coalesces_while_listing(monkeypatch):
     root = _machine_ls_host()
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
     assert root.controller.lsCommand.call_count == 1
     assert root._machine_ls_sent_path == "/sd/gcodes"
     assert root._machine_ls_wanted_path == "/sd/gcodes/jobs"
@@ -399,10 +399,10 @@ def test_finish_machine_ls_chains_superseded_listing_without_error(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t: scheduled.append(cb))
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
     root.process_loaded_dir = lambda path=None: processed.append(path)
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     assert processed == ["/sd/gcodes"]
     assert scheduled == []
     assert root.controller.lsCommand.call_count == 2
@@ -417,9 +417,9 @@ def test_finish_machine_ls_clears_state_when_listing_is_current(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.SHORT_LOAD_TIMEOUT", 3, raising=False)
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
     root.process_loaded_dir = lambda path=None: processed.append(path)
-    Makera.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     assert processed == ["/sd/gcodes"]
     assert root.controller.loadNUM == 0
     assert root._machine_ls_sent_path is None
@@ -439,20 +439,20 @@ def test_videos_probe_keeps_the_folder_the_browser_is_waiting_on(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.SHORT_LOAD_TIMEOUT", 3, raising=False)
     monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: None)
     root._machine_ls_wanted_path = "/sd/gcodes"
-    root.process_loaded_dir = lambda path=None: Makera._note_sd_videos_listing(
+    root.process_loaded_dir = lambda path=None: MachineSession._note_sd_videos_listing(
         root,
         path,
         [{"name": "videos", "is_dir": True}, {"name": "gcodes", "is_dir": True}],
     )
 
-    Makera._run_sd_videos_probe(root)
+    MachineSession._run_sd_videos_probe(root)
 
     assert root._machine_ls_wanted_path == "/sd/gcodes"
     assert root._machine_ls_sent_path == "/sd"
     assert root._sd_videos_probe_keep == "/sd/gcodes"
     root.controller.lsCommand.assert_called_once_with("/sd")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     assert root.controller.lsCommand.call_count == 1
     assert root._machine_ls_wanted_path == "/sd/gcodes"
     assert root.controller.loadNUM == 0
@@ -463,10 +463,10 @@ def test_videos_probe_keeps_the_folder_the_browser_is_waiting_on(monkeypatch):
 def test_videos_probe_does_not_replace_an_in_flight_listing(monkeypatch):
     root = _videos_probe_host()
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
 
-    Makera._run_sd_videos_probe(root)
+    MachineSession._run_sd_videos_probe(root)
 
     assert root._machine_ls_wanted_path == "/sd/gcodes/jobs"
     assert root._machine_ls_sent_path == "/sd/gcodes"
@@ -481,10 +481,10 @@ def test_videos_probe_yields_when_the_browser_asks_for_another_folder(monkeypatc
     root._machine_ls_wanted_path = "/sd/gcodes"
     root.process_loaded_dir = lambda path=None: None
 
-    Makera._run_sd_videos_probe(root)
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession._run_sd_videos_probe(root)
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
 
     assert root.controller.lsCommand.call_count == 2
     root.controller.lsCommand.assert_called_with("/sd/gcodes/jobs")
@@ -500,9 +500,9 @@ def test_videos_probe_failure_does_not_popup_over_the_current_folder(monkeypatch
     root._machine_ls_wanted_path = "/sd/gcodes"
     root.process_loaded_dir = lambda path=None: None
 
-    Makera._run_sd_videos_probe(root)
+    MachineSession._run_sd_videos_probe(root)
     root.controller.loadERR = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
 
     assert scheduled == []
     assert root.controller.loadNUM == 0
@@ -514,13 +514,13 @@ def test_extra_worker_does_not_override_ui_wanted_path(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.SHORT_LOAD_TIMEOUT", 3, raising=False)
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
     root.process_loaded_dir = lambda path=None: None
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
-    Makera._run_machine_ls(root)
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession._run_machine_ls(root)
     assert root._machine_ls_wanted_path == "/sd/gcodes/jobs"
     assert root._machine_ls_sent_path == "/sd/gcodes"
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     root.controller.lsCommand.assert_called_with("/sd/gcodes/jobs")
     assert root._machine_ls_sent_path == "/sd/gcodes/jobs"
 
@@ -531,17 +531,17 @@ def test_fill_remote_dir_callback_only_runs_for_scoped_path(monkeypatch):
     root.fill_remote_dir_callback = lambda files: called.append(list(files))
     root.fill_remote_dir_callback_path = "/sd"
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
-    Makera.fill_remote_dir(root, [{"name": "jobs"}], "/sd/gcodes")
+    MachineSession.fill_remote_dir(root, [{"name": "jobs"}], "/sd/gcodes")
     assert called == []
     assert root.fill_remote_dir_callback is not None
-    Makera.fill_remote_dir(root, [{"name": "config.txt"}], "/sd")
+    MachineSession.fill_remote_dir(root, [{"name": "config.txt"}], "/sd")
     assert called == [[{"name": "config.txt"}]]
     assert root.fill_remote_dir_callback is None
     assert root.fill_remote_dir_callback_path is None
 
 
 def test_download_config_files_downloads_silently(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.temp_dir = str(tmp_path)
     root.backing_up_config = True
     calls = []
@@ -561,7 +561,7 @@ def test_download_config_files_downloads_silently(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda *args, **kwargs: None)
     monkeypatch.setattr("carveracontroller.main.time.sleep", lambda *_args, **_kwargs: None)
 
-    Makera.download_config_files(
+    MachineSession.download_config_files(
         root,
         [
             {"path": "/sd/config.txt"},
@@ -584,7 +584,7 @@ def test_download_config_files_downloads_silently(monkeypatch, tmp_path):
 
 
 def _download_host(tmp_path, *, downloading_config=False):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.temp_dir = str(tmp_path)
     root.downloading_config = downloading_config
     root.downloading = False
@@ -627,7 +627,7 @@ def test_config_backup_download_does_not_open_gcode_or_apply_settings(monkeypatc
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda *args, **kwargs: None)
 
     local_path = str(tmp_path / "config.txt")
-    Makera.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
+    MachineSession.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
 
     root.load_gcode_file.assert_not_called()
     root.finishLoadConfig.assert_not_called()
@@ -662,7 +662,7 @@ def test_config_backup_md5_mismatch_keeps_file(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     local_path = str(tmp_path / "config.txt")
-    result = Makera.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
+    result = MachineSession.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
     for callback in scheduled:
         callback(0)
 
@@ -685,7 +685,9 @@ def test_video_download_md5_mismatch_keeps_the_file_and_warns(monkeypatch, tmp_p
 
     local_path = str(tmp_path / "clip.avi")
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        result = Makera.doDownload(root, "/sd/videos/clip.avi", local_path, show_progress=False, open_after=False)
+        result = MachineSession.doDownload(
+            root, "/sd/videos/clip.avi", local_path, show_progress=False, open_after=False
+        )
     for callback in scheduled:
         callback(0)
 
@@ -709,7 +711,9 @@ def test_singular_video_dir_md5_mismatch_is_the_same_known_issue(monkeypatch, tm
 
     local_path = str(tmp_path / "clip.avi")
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        result = Makera.doDownload(root, "/sd/video/clip.avi", local_path, show_progress=False, open_after=False)
+        result = MachineSession.doDownload(
+            root, "/sd/video/clip.avi", local_path, show_progress=False, open_after=False
+        )
 
     assert result > 0
     assert os.path.exists(local_path)
@@ -728,7 +732,7 @@ def test_download_md5_mismatch_still_fails_outside_backup(monkeypatch, tmp_path)
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     local_path = str(tmp_path / "job.nc")
-    result = Makera.doDownload(root, "/sd/gcodes/job.nc", local_path, show_progress=False, open_after=False)
+    result = MachineSession.doDownload(root, "/sd/gcodes/job.nc", local_path, show_progress=False, open_after=False)
     for callback in scheduled:
         callback(0)
 
@@ -741,7 +745,7 @@ def test_download_md5_mismatch_still_fails_outside_backup(monkeypatch, tmp_path)
 
 
 def test_backup_deferred_md5_mismatch_keeps_decompressed_file(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.backing_up_config = True
     path = tmp_path / "config.txt"
     path.write_text("hello", encoding="utf-8")
@@ -749,14 +753,14 @@ def test_backup_deferred_md5_mismatch_keeps_decompressed_file(monkeypatch, tmp_p
     scheduled = []
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
-    assert Makera._verify_deferred_download_md5(root, str(path), label="/sd/config.txt") is True
+    assert MachineSession._verify_deferred_download_md5(root, str(path), label="/sd/config.txt") is True
     assert path.read_text(encoding="utf-8") == "hello"
     assert root._backup_md5_mismatches == ["/sd/config.txt"]
     assert scheduled == []
 
 
 def test_deferred_video_md5_mismatch_keeps_the_file(monkeypatch, tmp_path, caplog):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.backing_up_config = False
     path = tmp_path / "clip.avi"
     path.write_text("frames", encoding="utf-8")
@@ -766,14 +770,14 @@ def test_deferred_video_md5_mismatch_keeps_the_file(monkeypatch, tmp_path, caplo
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        assert Makera._verify_deferred_download_md5(root, str(path), label="/sd/video/clip.avi") is True
+        assert MachineSession._verify_deferred_download_md5(root, str(path), label="/sd/video/clip.avi") is True
     assert path.read_text(encoding="utf-8") == "frames"
     assert scheduled == []
     assert any("Makera ESP32" in record.message for record in caplog.records)
 
 
 def test_deferred_md5_mismatch_still_rejects_outside_backup(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.backing_up_config = False
     path = tmp_path / "config.txt"
     path.write_text("hello", encoding="utf-8")
@@ -782,13 +786,13 @@ def test_deferred_md5_mismatch_still_rejects_outside_backup(monkeypatch, tmp_pat
     scheduled = []
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
-    assert Makera._verify_deferred_download_md5(root, str(path)) is False
+    assert MachineSession._verify_deferred_download_md5(root, str(path)) is False
     assert not path.exists()
     assert scheduled
 
 
 def test_finish_config_backup_warns_about_factory_md5_mismatch(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.pick_file_popup = None
     root.backing_up_config = True
     root.downloading_config = False
@@ -805,7 +809,7 @@ def test_finish_config_backup_warns_about_factory_md5_mismatch(monkeypatch, tmp_
     dest_dir = tmp_path / "backup"
     dest_dir.mkdir()
 
-    Makera.finish_backing_up_config(root, [str(source), str(other)], str(dest_dir), None)
+    MachineSession.finish_backing_up_config(root, [str(source), str(other)], str(dest_dir), None)
 
     assert (dest_dir / "config.txt").read_text(encoding="utf-8") == "config"
     assert (dest_dir / "config.default").read_text(encoding="utf-8") == "default"
@@ -827,7 +831,7 @@ def test_job_download_still_opens_gcode_viewer(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda *args, **kwargs: None)
 
     local_path = str(tmp_path / "job.nc")
-    Makera.doDownload(root, "/sd/gcodes/job.nc", local_path)
+    MachineSession.doDownload(root, "/sd/gcodes/job.nc", local_path)
 
     root.load_gcode_file.assert_called_once_with(local_path)
     root.finishLoadConfig.assert_not_called()
@@ -842,7 +846,7 @@ def test_machine_config_download_still_applies_settings(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     local_path = str(tmp_path / "config_usb.txt")
-    Makera.doDownload(root, "/sd/config.txt", local_path)
+    MachineSession.doDownload(root, "/sd/config.txt", local_path)
 
     root.load_gcode_file.assert_not_called()
     assert any(getattr(cb, "func", None) is root.finishLoadConfig for cb in scheduled)
@@ -992,13 +996,13 @@ def test_local_file_editor_saves_copy_and_reloads_preview(tmp_path, monkeypatch)
         confirm_popup=confirm,
         progress_popup=progress,
         load_gcode_file=lambda path: events.append(("load", path)),
-        save_local_file_editor=lambda filename, content: Makera.save_local_file_editor(root, filename, content),
+        save_local_file_editor=lambda filename, content: MachineSession.save_local_file_editor(root, filename, content),
         show_message_popup=lambda message, _disabled, *_args: events.append(("message", message)),
     )
-    root._perform_local_file_editor_save = lambda dest, content: Makera._perform_local_file_editor_save(
+    root._perform_local_file_editor_save = lambda dest, content: MachineSession._perform_local_file_editor_save(
         root, dest, content
     )
-    root._reload_edited_local_preview = lambda path: Makera._reload_edited_local_preview(root, path)
+    root._reload_edited_local_preview = lambda path: MachineSession._reload_edited_local_preview(root, path)
     monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: None)
     monkeypatch.setattr(
         "carveracontroller.main.Clock.schedule_once",
@@ -1015,7 +1019,7 @@ def test_local_file_editor_saves_copy_and_reloads_preview(tmp_path, monkeypatch)
 
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
 
-    Makera.open_local_file_editor(root)
+    MachineSession.open_local_file_editor(root)
     opened = events[-1]
     assert opened[0] == "open"
     assert opened[1][0] == "part.nc"
@@ -1024,18 +1028,18 @@ def test_local_file_editor_saves_copy_and_reloads_preview(tmp_path, monkeypatch)
     assert opened[2]["on_save"] == root.save_local_file_editor
 
     events.clear()
-    Makera.save_local_file_editor(root, "part.nc", "G1 X1\n")
+    MachineSession.save_local_file_editor(root, "part.nc", "G1 X1\n")
     assert src.read_text(encoding="utf-8") == "G1 X1\n"
     assert events == ["editor-dismiss", ("list", str(tmp_path))]
 
     events.clear()
-    Makera.save_local_file_editor(root, "copy.nc", "G1 X2\n")
+    MachineSession.save_local_file_editor(root, "copy.nc", "G1 X2\n")
     assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X2\n"
     assert src.read_text(encoding="utf-8") == "G1 X1\n"
     assert events == ["editor-dismiss", ("list", str(tmp_path))]
 
     events.clear()
-    Makera.save_local_file_editor(root, "copy.nc", "G1 X3\n")
+    MachineSession.save_local_file_editor(root, "copy.nc", "G1 X3\n")
     assert events == ["confirm"]
     assert confirm.lb_title.text == "File Already Exists"
     assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X2\n"
@@ -1044,24 +1048,24 @@ def test_local_file_editor_saves_copy_and_reloads_preview(tmp_path, monkeypatch)
     assert src.read_text(encoding="utf-8") == "G1 X1\n"
 
     events.clear()
-    Makera.save_local_file_editor(root, "../escape.nc", "NOPE\n")
-    Makera.save_local_file_editor(root, "notes.txt", "NOPE\n")
+    MachineSession.save_local_file_editor(root, "../escape.nc", "NOPE\n")
+    MachineSession.save_local_file_editor(root, "notes.txt", "NOPE\n")
     assert src.read_text(encoding="utf-8") == "G1 X1\n"
     assert [item[0] for item in events] == ["message", "message"]
 
     popup.selected_device_file = str(tmp_path / "part.nc.lz")
     (tmp_path / "part.nc.lz").write_bytes(b"\x00\x00compressed")
     events.clear()
-    Makera.open_local_file_editor(root)
+    MachineSession.open_local_file_editor(root)
     assert events == []
 
-    app = SimpleNamespace(selected_local_filename=str(src), selected_remote_filename="")
-    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: app)
+    root.selected_local_filename = str(src)
+    root.selected_remote_filename = ""
     events.clear()
-    Makera.save_local_file_editor(root, "part.nc", "G1 X9\n")
+    MachineSession.save_local_file_editor(root, "part.nc", "G1 X9\n")
     assert src.read_text(encoding="utf-8") == "G1 X9\n"
-    assert app.selected_local_filename == str(src)
-    assert app.selected_remote_filename == ""
+    assert root.selected_local_filename == str(src)
+    assert root.selected_remote_filename == ""
     assert events == ["editor-dismiss", "browser-dismiss", "progress", ("load", str(src))]
 
 
@@ -1579,6 +1583,39 @@ def test_action_state_ios_device_uses_browse():
     assert state.show_multi_toggle is False
 
 
+def test_machine_thumbnails_use_the_visible_session_connection(monkeypatch):
+    """The window root refuses private names, so the cache key comes from the session."""
+    cache = MagicMock()
+    cache.lookup.return_value = SimpleNamespace(image_path="thumb.png")
+    session = SimpleNamespace(_get_current_machine_connection_key=lambda: "wifi:192.168.1.31:2223")
+
+    class Host:
+        def __getattr__(self, name):
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return getattr(session, name)
+
+    app = SimpleNamespace(root=Host(), session=session, user_data_dir="/tmp")
+    monkeypatch.setattr(file_browser_popup.App, "get_running_app", lambda: app)
+    monkeypatch.setattr(file_browser_popup, "thumbnails_enabled", lambda: True)
+    entries = [
+        {
+            "name": "part.nc",
+            "path": "/sd/gcodes/part.nc",
+            "is_dir": False,
+            "size": 12,
+            "date_raw": "1",
+            "thumbnail": "",
+        }
+    ]
+    browser = SimpleNamespace(firmware_mode=False, location=LOCATION_MACHINE, _thumbnail_cache=lambda: cache)
+
+    FileBrowserPopup._fill_entry_thumbnails(browser, entries)
+
+    cache.lookup.assert_called_once_with("machine|wifi:192.168.1.31:2223|/sd/gcodes/part.nc", 12, "1")
+    assert entries[0]["thumbnail"] == "thumb.png"
+
+
 def test_fill_entry_thumbnails_skips_lookup_when_previews_disabled(monkeypatch):
     monkeypatch.setattr(file_browser_popup, "thumbnails_enabled", lambda: False)
     entries = [{"name": "a.nc", "path": "/tmp/a.nc", "is_dir": False, "size": 3, "date": 1, "thumbnail": "old.png"}]
@@ -1649,8 +1686,8 @@ def test_machine_thumbnail_ingest_skips_when_previews_disabled(monkeypatch):
     pending = ("/sd/gcodes/job.nc", "/tmp/job.nc")
     root = SimpleNamespace(_pending_machine_thumb=pending)
 
-    Makera._ingest_machine_gcode_thumbnail(SimpleNamespace(), pending[0], pending[1])
-    Makera.flush_pending_machine_thumbnail(root)
+    MachineSession._ingest_machine_gcode_thumbnail(SimpleNamespace(), pending[0], pending[1])
+    MachineSession.flush_pending_machine_thumbnail(root)
 
     assert root._pending_machine_thumb == pending
 
@@ -1665,7 +1702,7 @@ def test_reenabling_previews_flushes_pending_machine_thumbnail(monkeypatch):
         flush_pending_machine_thumbnail=lambda: order.append("flush"),
     )
 
-    Makera._apply_file_browser_setting_changes(root)
+    MachineSession._apply_file_browser_setting_changes(root)
 
     assert order == ["flush", "rebuild"]
 
@@ -1682,7 +1719,7 @@ def test_cache_size_apply_shows_clamped_value(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.config_write_one", MagicMock())
     monkeypatch.setattr("carveracontroller.main.thumbnails_enabled", lambda: True)
 
-    Makera._apply_file_browser_setting_changes(root)
+    MachineSession._apply_file_browser_setting_changes(root)
 
     assert widget.value == "10000"
     cache.set_max_images.assert_called_once_with(10000)

@@ -241,7 +241,7 @@ def test_silent_async_keeps_existing_times_until_worker_starts(monkeypatch):
             pass
 
     monkeypatch.setattr("carveracontroller.GcodeViewer.threading.Thread", FakeThread)
-    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda: None)
+    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda *_args: None)
 
     viewer = _bare_viewer(
         raw_linenumbers=[1, 2],
@@ -267,7 +267,7 @@ def test_progress_async_clears_times_when_starting(monkeypatch):
             pass
 
     monkeypatch.setattr("carveracontroller.GcodeViewer.threading.Thread", FakeThread)
-    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda: None)
+    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda *_args: None)
     monkeypatch.setattr("carveracontroller.GcodeViewer.Clock.schedule_once", lambda *args, **kwargs: None)
 
     viewer = _bare_viewer(
@@ -322,7 +322,7 @@ def test_stale_worker_does_not_overwrite_newer_times(monkeypatch):
     scheduled = []
     monkeypatch.setattr("carveracontroller.GcodeViewer.threading.Thread", FakeThread)
     monkeypatch.setattr("carveracontroller.GcodeViewer.Clock.schedule_once", lambda cb, dt=0: scheduled.append(cb))
-    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda: None)
+    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda *_args: None)
 
     viewer = _bare_viewer(
         raw_linenumbers=[1, 2],
@@ -354,7 +354,7 @@ def test_silent_job_closes_progress_popup_of_superseded_job(monkeypatch):
             pass
 
     monkeypatch.setattr("carveracontroller.GcodeViewer.threading.Thread", FakeThread)
-    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda: None)
+    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda *_args: None)
     monkeypatch.setattr("carveracontroller.GcodeViewer.Clock.schedule_once", lambda *args, **kwargs: None)
 
     events = []
@@ -408,7 +408,7 @@ def test_disable_drops_in_flight_result(monkeypatch):
     scheduled = []
     monkeypatch.setattr("carveracontroller.GcodeViewer.threading.Thread", FakeThread)
     monkeypatch.setattr("carveracontroller.GcodeViewer.Clock.schedule_once", lambda cb, dt=0: scheduled.append(cb))
-    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda: None)
+    monkeypatch.setattr("carveracontroller.GcodeViewer._axis_limits_from_app", lambda *_args: None)
 
     events = []
     viewer = _bare_viewer(

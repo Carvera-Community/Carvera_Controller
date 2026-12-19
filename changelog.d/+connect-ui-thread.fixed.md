@@ -1,0 +1,1 @@
+Opening the WiFi machine list no longer freezes the UI while it scans

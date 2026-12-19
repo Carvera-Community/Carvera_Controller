@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from carveracontroller.main import Makera, MDITextInput
+from carveracontroller.main import MachineSession, MDITextInput
 
 UP_ARROW_KEY = 273
 
@@ -21,7 +21,7 @@ def test_send_cmd_records_history_for_the_button_and_the_shortcut():
     root = _root(widget)
 
     def send():
-        Makera.send_cmd(root)
+        MachineSession.send_cmd(root)
 
     app = SimpleNamespace(root=SimpleNamespace(send_cmd=send))
 
@@ -31,7 +31,7 @@ def test_send_cmd_records_history_for_the_button_and_the_shortcut():
         patch("carveracontroller.main.update_mdi_intellisense"),
     ):
         widget.text = "G0 X1"
-        Makera.send_cmd(root)
+        MachineSession.send_cmd(root)
         widget.text = "G0 Y2"
         with patch("carveracontroller.main.App.get_running_app", return_value=app):
             widget.send_mdi_command()
@@ -56,7 +56,7 @@ def test_empty_send_does_not_record_history():
         patch("carveracontroller.main.hide_mdi_intellisense"),
         patch("carveracontroller.main.Clock.schedule_once"),
     ):
-        Makera.send_cmd(root)
+        MachineSession.send_cmd(root)
 
     assert widget.past_mdi_commands == []
     root.controller.executeCommand.assert_not_called()

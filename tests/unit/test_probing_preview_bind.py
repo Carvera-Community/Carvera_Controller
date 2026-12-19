@@ -1,4 +1,4 @@
-"""Probe preview must not stack app.mdi_data observers across opens."""
+"""Probe preview must not stack app.session.mdi_data observers across opens."""
 
 from types import SimpleNamespace
 from unittest.mock import patch
