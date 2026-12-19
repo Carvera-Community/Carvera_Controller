@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from carveracontroller.CNC import escape_gcode_markup, highlight_gcode_line
-from carveracontroller.main import GCodeRow, Makera
+from carveracontroller.main import GCodeRow, MachineSession
 
 PAGE_SIZE = 10000
 
@@ -18,29 +18,25 @@ class _CountingList(list):
         super().append(item)
 
 
-def _makera(lines):
-    root = Makera.__new__(Makera)
+def _session(lines, curr_page=1, total_pages=1):
+    root = MachineSession.__new__(MachineSession)
     root.lines = lines
     root.gcode_rv = SimpleNamespace(data=_CountingList([{"text": "old"}]), data_length=1)
     root.gcode_highlight_enabled = True
+    root.curr_page = curr_page
+    root.total_pages = total_pages
+    root.loading_page = False
     return root
 
 
-def _app(monkeypatch, curr_page=1, total_pages=1):
-    app = SimpleNamespace(curr_page=curr_page, total_pages=total_pages, loading_page=False)
-    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: app)
-    monkeypatch.setattr("carveracontroller.main.MAX_LOAD_LINES", PAGE_SIZE, raising=False)
-    return app
-
-
 def test_load_page_assigns_plain_rows_once(monkeypatch):
-    app = _app(monkeypatch)
-    root = _makera(["G21\n", "  G1 X1  \n", "M5"])
+    monkeypatch.setattr("carveracontroller.main.MAX_LOAD_LINES", PAGE_SIZE, raising=False)
+    root = _session(["G21\n", "  G1 X1  \n", "M5"])
     previous = root.gcode_rv.data
     root.load_page(1)
 
-    assert app.loading_page is False
-    assert app.curr_page == 1
+    assert root.loading_page is False
+    assert root.curr_page == 1
     assert root.gcode_rv.data_length == 3
     assert root.gcode_rv.data is not previous
     assert previous.append_calls == 0
@@ -51,11 +47,11 @@ def test_load_page_assigns_plain_rows_once(monkeypatch):
 
 def test_load_page_uses_requested_page_slice(monkeypatch):
     lines = [f"N{i}\n" for i in range(1, PAGE_SIZE + 3)]
-    app = _app(monkeypatch, curr_page=1, total_pages=2)
-    root = _makera(lines)
+    monkeypatch.setattr("carveracontroller.main.MAX_LOAD_LINES", PAGE_SIZE, raising=False)
+    root = _session(lines, curr_page=1, total_pages=2)
     root.load_page(2)
 
-    assert app.curr_page == 2
+    assert root.curr_page == 2
     assert [row["line_no"] for row in root.gcode_rv.data] == [PAGE_SIZE + 1, PAGE_SIZE + 2]
     assert [row["text"] for row in root.gcode_rv.data] == [f"N{PAGE_SIZE + 1}", f"N{PAGE_SIZE + 2}"]
 

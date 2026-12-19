@@ -30,6 +30,7 @@ from carveracontroller.addons.beds.store import (
     upsert_bed,
 )
 from carveracontroller.addons.beds.ui.BedEditorPopup import BedEditorPopup
+from carveracontroller.connections import session_machine_model, visible_machine
 from carveracontroller.translation import tr
 
 NONE_LABEL = "(none)"
@@ -66,8 +67,7 @@ class BedSettingsPopup(ModalView):
         self.bind(on_open=self._on_open, on_dismiss=self._on_dismiss)
 
     def _machine(self) -> str:
-        app = App.get_running_app()
-        return (getattr(app, "model", "") or "").strip() if app is not None else ""
+        return session_machine_model(visible_machine(App.get_running_app()))
 
     def _on_open(self, *_args):
         self._store = load_store()

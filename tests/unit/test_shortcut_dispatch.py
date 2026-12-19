@@ -11,7 +11,7 @@ from carveracontroller.addons.cmm_workbench.ui.CMMWorkbenchPopup import JogCMMWo
 from carveracontroller.addons.keyboard_shortcuts.bindings import KeyChord, ShortcutBindings
 from carveracontroller.addons.keyboard_shortcuts.manager import ShortcutManager
 from carveracontroller.Controller import Controller
-from carveracontroller.main import Makera, batch_percents, format_byte_count
+from carveracontroller.main import MachineSession, batch_percents, format_byte_count
 from carveracontroller.Utils import digitize_v
 
 
@@ -323,7 +323,7 @@ def test_cmm_jog_overlay_remains_an_external_jog_context():
     parent = SimpleNamespace(allows_external_jog=lambda: True)
     root = SimpleNamespace(_open_popups=lambda: [parent, overlay])
 
-    assert Makera._popup_prevents_jogging(root) is False
+    assert MachineSession._popup_prevents_jogging(root) is False
 
 
 def test_blocking_modal_wins_when_another_modal_allows_external_jog():
@@ -331,7 +331,7 @@ def test_blocking_modal_wins_when_another_modal_allows_external_jog():
     blocked = SimpleNamespace()
     root = SimpleNamespace(_open_popups=lambda: [allowed, blocked])
 
-    assert Makera._popup_prevents_jogging(root) is True
+    assert MachineSession._popup_prevents_jogging(root) is True
 
 
 def test_second_jog_key_does_not_interrupt_the_active_direction():
@@ -373,22 +373,18 @@ def test_blocked_global_shortcut_is_not_consumed():
 
 def test_open_file_browser_matches_the_existing_file_button_behavior():
     popup = SimpleNamespace(open_for_jobs=Mock())
-    root = SimpleNamespace(file_popup=popup, _is_popup_open=Mock(return_value=False))
+    root = SimpleNamespace(file_popup=popup, _is_popup_open=Mock(return_value=False), state="Idle", playing=False)
 
-    with patch("carveracontroller.main.App.get_running_app", return_value=SimpleNamespace(state="Idle", playing=False)):
-        assert Makera.open_file_browser(root) is True
+    assert MachineSession.open_file_browser(root) is True
 
     popup.open_for_jobs.assert_called_once_with()
 
 
 def test_open_file_browser_is_blocked_when_the_file_button_would_be_unavailable():
     popup = SimpleNamespace(open_for_jobs=Mock())
-    root = SimpleNamespace(file_popup=popup, _is_popup_open=Mock(return_value=False))
+    root = SimpleNamespace(file_popup=popup, _is_popup_open=Mock(return_value=False), state="Pause", playing=False)
 
-    with patch(
-        "carveracontroller.main.App.get_running_app", return_value=SimpleNamespace(state="Pause", playing=False)
-    ):
-        assert Makera.open_file_browser(root) is False
+    assert MachineSession.open_file_browser(root) is False
 
     popup.open_for_jobs.assert_not_called()
 
@@ -404,14 +400,14 @@ def test_stale_progress_finish_does_not_close_the_next_file():
     )
     root = SimpleNamespace(progress_popup=popup, _progress_epoch=0)
 
-    Makera.progressStart(root, "Uploading\nfirst.nc", None)
+    MachineSession.progressStart(root, "Uploading\nfirst.nc", None)
     first_epoch = root._progress_epoch
-    Makera.progressStart(root, "Uploading\nsecond.nc", None)
-    Makera._finish_progress(root, first_epoch)
+    MachineSession.progressStart(root, "Uploading\nsecond.nc", None)
+    MachineSession._finish_progress(root, first_epoch)
 
     popup.dismiss.assert_not_called()
     assert popup.progress_text == "Uploading\nsecond.nc"
-    Makera._finish_progress(root, root._progress_epoch)
+    MachineSession._finish_progress(root, root._progress_epoch)
     popup.dismiss.assert_called_once()
 
 
@@ -428,36 +424,36 @@ def test_unknown_file_sizes_still_move_the_batch_bar():
     root, popup = _batch_download_root()
     root._batch_files = [("a.nc", 0), ("b.nc", 0)]
     root._batch_total_bytes = 0
-    Makera._apply_batch_file_percent(root, 50)
+    MachineSession._apply_batch_file_percent(root, 50)
     assert popup.file_value == 50
     assert popup.batch_value == 25
     assert popup.batch_text == "All files"
 
-    Makera._complete_current_batch_file(root)
+    MachineSession._complete_current_batch_file(root)
     assert root._batch_index == 1
     assert popup.batch_value == 50
 
-    Makera._complete_current_batch_file(root)
+    MachineSession._complete_current_batch_file(root)
     assert popup.batch_value == 100
 
 
 def test_batch_decompress_does_not_rewind_the_overall_bar():
     root, popup = _batch_download_root()
     root._batch_kind = "upload"
-    Makera._apply_batch_file_percent(root, 100)
+    MachineSession._apply_batch_file_percent(root, 100)
     assert popup.batch_value == 50
 
-    Makera._apply_batch_decompress_percent(root, 0, 5)
+    MachineSession._apply_batch_decompress_percent(root, 0, 5)
     assert popup.file_value == 5
     assert popup.batch_value == 50
     assert popup.file_text.startswith("Decompressing")
 
-    Makera.progressUpdate(root, 20, "", False)
+    MachineSession.progressUpdate(root, 20, "", False)
     assert popup.file_value == 5
     assert popup.batch_value == 50
 
-    Makera._complete_current_batch_file(root)
-    Makera._apply_batch_decompress_percent(root, 0, 80)
+    MachineSession._complete_current_batch_file(root)
+    MachineSession._apply_batch_decompress_percent(root, 0, 80)
     assert root._batch_index == 1
     assert popup.file_value == 0
     assert popup.batch_value == 50
@@ -499,7 +495,7 @@ def test_batch_upload_missing_file_closes_the_popup(monkeypatch):
     )
     root._cleanup_firmware_temp = lambda **_kwargs: None
     _bind_makera(root, "doUpload", "_fail_batch_transfer", "_end_batch_progress", "_batch_unstarted_note")
-    Makera.doUpload(root, None)
+    MachineSession.doUpload(root, None)
 
     assert root._batch_file_active is False
     assert root._pending_uploads == []
@@ -513,7 +509,7 @@ def test_batch_upload_missing_file_closes_the_popup(monkeypatch):
 
 def _bind_makera(root, *names):
     for name in names:
-        setattr(root, name, getattr(Makera, name).__get__(root))
+        setattr(root, name, getattr(MachineSession, name).__get__(root))
 
 
 def _batch_download_root():
@@ -560,21 +556,21 @@ def _batch_download_root():
 def test_stale_download_progress_does_not_fill_the_next_file():
     root, popup = _batch_download_root()
 
-    Makera._apply_batch_file_percent(root, 100)
+    MachineSession._apply_batch_file_percent(root, 100)
     assert popup.file_value == 100
     assert popup.batch_value == 50
 
-    Makera._complete_current_batch_file(root)
+    MachineSession._complete_current_batch_file(root)
     assert root._batch_index == 1
     assert root._batch_completed_bytes == 1000
     assert popup.file_value == 0
     assert popup.batch_value == 50
 
-    Makera._apply_download_batch_progress(root, 0, 100)
+    MachineSession._apply_download_batch_progress(root, 0, 100)
     assert popup.file_value == 0
     assert popup.batch_value == 50
 
-    Makera._apply_download_batch_progress(root, 1, 25)
+    MachineSession._apply_download_batch_progress(root, 1, 25)
     assert popup.file_value == 25
     assert popup.batch_value == 62.5
 
@@ -595,7 +591,7 @@ def test_batch_download_worker_counts_a_file_only_after_its_progress_is_applied(
     calls = {"n": 0}
 
     def fake_download(remote_path, _dest, show_progress=True, open_after=True):
-        Makera.downloadCallback(root, remote_path, 1000, 1, 0)
+        MachineSession.downloadCallback(root, remote_path, 1000, 1, 0)
         calls["n"] += 1
         if calls["n"] == 1:
             entered.set()
@@ -659,45 +655,58 @@ def test_batch_download_worker_counts_a_file_only_after_its_progress_is_applied(
 
 def test_open_videos_browser_uses_the_machine_videos_folder():
     popup = SimpleNamespace(open_for_videos=Mock())
-    root = SimpleNamespace(file_popup=popup, _is_popup_open=Mock(return_value=False), sd_videos_available=True)
+    root = SimpleNamespace(
+        file_popup=popup, _is_popup_open=Mock(return_value=False), sd_videos_available=True, state="Idle", playing=False
+    )
 
-    with patch("carveracontroller.main.App.get_running_app", return_value=SimpleNamespace(state="Idle", playing=False)):
-        assert Makera.open_videos_browser(root) is True
+    assert MachineSession.open_videos_browser(root) is True
 
     popup.open_for_videos.assert_called_once_with()
 
 
 def test_open_videos_browser_is_blocked_until_the_videos_folder_is_seen():
     popup = SimpleNamespace(open_for_videos=Mock())
-    root = SimpleNamespace(file_popup=popup, _is_popup_open=Mock(return_value=False), sd_videos_available=False)
+    root = SimpleNamespace(
+        file_popup=popup,
+        _is_popup_open=Mock(return_value=False),
+        sd_videos_available=False,
+        state="Idle",
+        playing=False,
+    )
 
-    with patch("carveracontroller.main.App.get_running_app", return_value=SimpleNamespace(state="Idle", playing=False)):
-        assert Makera.open_videos_browser(root) is False
+    assert MachineSession.open_videos_browser(root) is False
 
     popup.open_for_videos.assert_not_called()
 
 
 def test_open_videos_browser_is_blocked_while_the_machine_is_busy():
     popup = SimpleNamespace(open_for_videos=Mock())
-    root = SimpleNamespace(file_popup=popup, _is_popup_open=Mock(return_value=False), sd_videos_available=True)
+    root = SimpleNamespace(
+        file_popup=popup,
+        _is_popup_open=Mock(return_value=False),
+        sd_videos_available=True,
+        state="Pause",
+        playing=False,
+    )
 
-    with patch(
-        "carveracontroller.main.App.get_running_app", return_value=SimpleNamespace(state="Pause", playing=False)
-    ):
-        assert Makera.open_videos_browser(root) is False
+    assert MachineSession.open_videos_browser(root) is False
 
     popup.open_for_videos.assert_not_called()
 
 
 def test_start_job_applicability_and_opening():
-    app = SimpleNamespace(state="Idle", selected_remote_filename="job.nc", playing=False)
     popup = SimpleNamespace(mode="", load_config=Mock(), open=Mock())
-    root = SimpleNamespace(_is_popup_open=Mock(return_value=False), coord_popup=popup)
-    root.can_open_start_job_popup = lambda: Makera.can_open_start_job_popup(root)
+    root = SimpleNamespace(
+        _is_popup_open=Mock(return_value=False),
+        coord_popup=popup,
+        state="Idle",
+        selected_remote_filename="job.nc",
+        playing=False,
+    )
+    root.can_open_start_job_popup = lambda: MachineSession.can_open_start_job_popup(root)
 
-    with patch("carveracontroller.main.App.get_running_app", return_value=app):
-        assert Makera.can_open_start_job_popup(root) is True
-        assert Makera.open_start_job_popup(root) is True
+    assert MachineSession.can_open_start_job_popup(root) is True
+    assert MachineSession.open_start_job_popup(root) is True
 
     assert popup.mode == "Run"
     popup.load_config.assert_called_once_with()
@@ -707,28 +716,26 @@ def test_start_job_applicability_and_opening():
 def test_start_job_is_blocked_without_idle_selected_file():
     popup = SimpleNamespace(mode="", load_config=Mock(), open=Mock())
     root = SimpleNamespace(_is_popup_open=Mock(return_value=False), coord_popup=popup)
-    root.can_open_start_job_popup = lambda: Makera.can_open_start_job_popup(root)
+    root.can_open_start_job_popup = lambda: MachineSession.can_open_start_job_popup(root)
 
-    for app in (
-        SimpleNamespace(state="Run", selected_remote_filename="job.nc", playing=True),
-        SimpleNamespace(state="Idle", selected_remote_filename="", playing=False),
+    for state, filename, playing in (
+        ("Run", "job.nc", True),
+        ("Idle", "", False),
     ):
-        with patch("carveracontroller.main.App.get_running_app", return_value=app):
-            assert Makera.open_start_job_popup(root) is False
+        root.state = state
+        root.selected_remote_filename = filename
+        root.playing = playing
+        assert MachineSession.open_start_job_popup(root) is False
     popup.open.assert_not_called()
 
 
 def test_mdi_machine_state_guard():
-    root = SimpleNamespace(allow_mdi_while_machine_running="0")
-    with patch(
-        "carveracontroller.main.App.get_running_app",
-        return_value=SimpleNamespace(state="Run"),
-    ):
-        assert Makera.can_send_mdi_command(root) is False
-        root.allow_mdi_while_machine_running = None
-        assert Makera.can_send_mdi_command(root) is False
-        root.allow_mdi_while_machine_running = "1"
-        assert Makera.can_send_mdi_command(root) is True
+    root = SimpleNamespace(allow_mdi_while_machine_running="0", state="Run")
+    assert MachineSession.can_send_mdi_command(root) is False
+    root.allow_mdi_while_machine_running = None
+    assert MachineSession.can_send_mdi_command(root) is False
+    root.allow_mdi_while_machine_running = "1"
+    assert MachineSession.can_send_mdi_command(root) is True
 
 
 def test_applying_shortcuts_does_not_change_unrelated_mdi_permission():
@@ -742,7 +749,7 @@ def test_applying_shortcuts_does_not_change_unrelated_mdi_permission():
         config_popup=SimpleNamespace(btn_apply=SimpleNamespace(disabled=False)),
     )
 
-    Makera.apply_controller_setting_changes(root)
+    MachineSession.apply_controller_setting_changes(root)
 
     assert root.allow_mdi_while_machine_running == "0"
     shortcut_manager.reload_from_config.assert_called_once_with()
@@ -761,7 +768,7 @@ def test_applying_y_inversion_does_not_reload_current_shortcuts():
     app = SimpleNamespace(invert_y_axis_jogging=True)
 
     with patch("carveracontroller.main.App.get_running_app", return_value=app):
-        Makera.apply_controller_setting_changes(root)
+        MachineSession.apply_controller_setting_changes(root)
 
     assert app.invert_y_axis_jogging is False
     shortcut_manager.reload_from_config.assert_not_called()
@@ -840,14 +847,14 @@ def test_keyboard_jog_commands_follow_action_sign_and_add_a_axis():
         step_a=SimpleNamespace(text="90"),
     )
 
-    Makera.perform_keyboard_jog(root, "jog_y_positive")
-    Makera.perform_keyboard_jog(root, "jog_a_negative")
+    MachineSession.perform_keyboard_jog(root, "jog_y_positive")
+    MachineSession.perform_keyboard_jog(root, "jog_a_negative")
     assert controller.jog.call_args_list[0].args == ("Y10",)
     assert controller.jog.call_args_list[1].args == ("A-90",)
 
     controller.jog.reset_mock()
-    Makera.perform_keyboard_jog(root, "jog_y_negative")
-    Makera.perform_keyboard_jog(root, "jog_a_positive")
+    MachineSession.perform_keyboard_jog(root, "jog_y_negative")
+    MachineSession.perform_keyboard_jog(root, "jog_a_positive")
 
     assert [call.args for call in controller.jog.call_args_list] == [("Y-10",), ("A90",)]
 
@@ -857,13 +864,12 @@ def test_machine_state_change_stops_active_keyboard_jog():
     root = SimpleNamespace(
         _machine_allows_jogging=Mock(return_value=False),
         shortcut_manager=shortcut_manager,
+        jog_controls_enabled=True,
     )
-    app = SimpleNamespace(jog_controls_enabled=True)
 
-    with patch("carveracontroller.main.App.get_running_app", return_value=app):
-        Makera.update_jog_controls_enabled(root)
+    MachineSession.update_jog_controls_enabled(root)
 
-    assert app.jog_controls_enabled is False
+    assert root.jog_controls_enabled is False
     shortcut_manager.release_all_jogs.assert_called_once_with()
 
 
@@ -872,27 +878,23 @@ def test_keyboard_jog_toggle_matches_button_availability_but_forced_disable_stil
     root = SimpleNamespace(
         keyboard_jog_control=False,
         shortcut_manager=shortcut_manager,
-    )
-    app = SimpleNamespace(
-        root=root,
         jog_controls_enabled=False,
         jog_keyboard_enable="normal",
     )
 
-    with patch("carveracontroller.main.App.get_running_app", return_value=app):
-        assert Makera.toggle_keyboard_jog_control(root) is False
-        assert root.keyboard_jog_control is False
+    assert MachineSession.toggle_keyboard_jog_control(root) is False
+    assert root.keyboard_jog_control is False
 
-        app.jog_controls_enabled = True
-        assert Makera.toggle_keyboard_jog_control(root) is True
-        assert root.keyboard_jog_control is True
-        assert app.jog_keyboard_enable == "down"
+    root.jog_controls_enabled = True
+    assert MachineSession.toggle_keyboard_jog_control(root) is True
+    assert root.keyboard_jog_control is True
+    assert root.jog_keyboard_enable == "down"
 
-        app.jog_controls_enabled = False
-        assert Makera.toggle_keyboard_jog_control(root, True) is True
+    root.jog_controls_enabled = False
+    assert MachineSession.toggle_keyboard_jog_control(root, True) is True
 
     assert root.keyboard_jog_control is False
-    assert app.jog_keyboard_enable == "normal"
+    assert root.jog_keyboard_enable == "normal"
     shortcut_manager.release_all_jogs.assert_called_once_with()
 
 
@@ -905,7 +907,7 @@ def test_open_gcode_switches_to_the_file_tab_and_unfocuses_mdi():
         manual_cmd=SimpleNamespace(focus=True),
     )
 
-    Makera.open_gcode(root)
+    MachineSession.open_gcode(root)
 
     assert content.current == "File"
     assert cmd_manager.current == "gcode_cmd_page"
@@ -913,16 +915,14 @@ def test_open_gcode_switches_to_the_file_tab_and_unfocuses_mdi():
 
 
 def test_toggle_jog_mode_matches_the_jog_mode_button_availability():
-    root = SimpleNamespace()
-    app = SimpleNamespace(is_community_firmware=False, fw_version_digitized=0)
+    root = SimpleNamespace(is_community_firmware=False, fw_version_digitized=0)
 
-    with patch("carveracontroller.main.App.get_running_app", return_value=app):
-        assert Makera.can_toggle_jog_mode(root) is False
-        app.is_community_firmware = True
-        app.fw_version_digitized = digitize_v("1.9.0")
-        assert Makera.can_toggle_jog_mode(root) is False
-        app.fw_version_digitized = digitize_v("2.0.0")
-        assert Makera.can_toggle_jog_mode(root) is True
+    assert MachineSession.can_toggle_jog_mode(root) is False
+    root.is_community_firmware = True
+    root.fw_version_digitized = digitize_v("1.9.0")
+    assert MachineSession.can_toggle_jog_mode(root) is False
+    root.fw_version_digitized = digitize_v("2.0.0")
+    assert MachineSession.can_toggle_jog_mode(root) is True
 
 
 def test_toggle_jog_mode_switches_step_and_continuous_when_available():
@@ -934,12 +934,12 @@ def test_toggle_jog_mode_switches_step_and_continuous_when_available():
         update_ui_for_jog_mode_step=Mock(),
     )
 
-    assert Makera.toggle_jog_mode(root) is True
+    assert MachineSession.toggle_jog_mode(root) is True
     root.update_ui_for_jog_mode_cont.assert_called_once_with()
     root.update_ui_for_jog_mode_step.assert_not_called()
 
     controller.jog_mode = Controller.JOG_MODE_CONTINUOUS
-    assert Makera.toggle_jog_mode(root) is True
+    assert MachineSession.toggle_jog_mode(root) is True
     root.update_ui_for_jog_mode_step.assert_called_once_with()
 
 
@@ -952,7 +952,7 @@ def test_toggle_jog_mode_is_a_no_op_when_unavailable():
         update_ui_for_jog_mode_step=Mock(),
     )
 
-    assert Makera.toggle_jog_mode(root) is False
+    assert MachineSession.toggle_jog_mode(root) is False
     root.update_ui_for_jog_mode_cont.assert_not_called()
     root.update_ui_for_jog_mode_step.assert_not_called()
 
@@ -973,7 +973,7 @@ def test_jog_mode_disables_cmm_step_widgets_when_overlay_exists():
         cmm_workbench_popup=SimpleNamespace(_jog_popup=jog),
     )
 
-    Makera._set_jog_step_inputs_disabled(root, True)
+    MachineSession._set_jog_step_inputs_disabled(root, True)
 
     assert step_xy.disabled is True
     assert step_a.disabled is True
@@ -991,7 +991,7 @@ def test_jog_mode_skips_cmm_step_widgets_when_overlay_is_absent():
         cmm_workbench_popup=None,
     )
 
-    Makera._set_jog_step_inputs_disabled(root, True)
+    MachineSession._set_jog_step_inputs_disabled(root, True)
 
 
 def test_cmm_jog_overlay_disables_step_widgets():

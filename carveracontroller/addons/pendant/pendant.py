@@ -30,6 +30,13 @@ from carveracontroller.translation import tr
 from . import gamepad as gamepad_module
 
 
+class _SessionVars:
+    """CNC var dict for one connection. The pendant thread reads this object, not the process-wide proxy."""
+
+    def __init__(self, vars_dict):
+        self.vars = vars_dict
+
+
 class OverrideController:
     def __init__(
         self,
@@ -86,7 +93,10 @@ class Pendant:
         update_ui_on_jog_stop: Callable[[], None] = None,
     ) -> None:
         self._controller = controller
-        self._cnc = cnc
+        # The display reads this object. The process-wide proxy follows whichever
+        # connection last refreshed the UI.
+        vars_dict = getattr(controller, "_cnc_vars", None)
+        self._cnc = _SessionVars(vars_dict) if isinstance(vars_dict, dict) else cnc
         self._feed_override = feed_override
         self._spindle_override = spindle_override
 
@@ -99,6 +109,40 @@ class Pendant:
         self._update_ui_on_button_press = update_ui_on_button_press
         self._update_ui_on_jog_stop = update_ui_on_jog_stop
         self._jog_mode = Controller.JOG_MODE_STEP
+        self._device_connected = False
+
+    def retarget(
+        self,
+        controller: Controller,
+        cnc_vars: dict,
+        feed_override: OverrideController,
+        spindle_override: OverrideController,
+        is_jogging_enabled: Callable[[], None],
+        handle_run_pause_resume: Callable[[], None],
+        handle_probe_z: Callable[[], None],
+        open_probing_popup: Callable[[], None],
+        report_connection: Callable[[], None],
+        report_disconnection: Callable[[], None],
+        update_ui_on_button_press: Callable[[str], None] = None,
+        update_ui_on_jog_stop: Callable[[], None] = None,
+    ) -> None:
+        """Point an already-open pendant at another connection. Does not reopen the device."""
+        self._controller = controller
+        self._cnc = _SessionVars(cnc_vars)
+        self._feed_override = feed_override
+        self._spindle_override = spindle_override
+        self._is_jogging_enabled = is_jogging_enabled
+        self._handle_run_pause_resume = handle_run_pause_resume
+        self._handle_probe_z = handle_probe_z
+        self._open_probing_popup = open_probing_popup
+        self._report_connection = report_connection
+        self._report_disconnection = report_disconnection
+        self._update_ui_on_button_press = update_ui_on_button_press
+        self._update_ui_on_jog_stop = update_ui_on_jog_stop
+        if self._device_connected:
+            self._report_connection()
+        else:
+            self._report_disconnection()
 
     def close(self) -> None:
         pass
@@ -164,10 +208,12 @@ if WHB04_SUPPORTED:
             self._daemon.start()
 
         def _handle_connect(self, daemon: whb04.Daemon) -> None:
+            self._device_connected = True
             daemon.set_display_step_indicator(whb04.StepIndicator.STEP)
             self._report_connection()
 
         def _handle_disconnect(self, daemon: whb04.Daemon) -> None:
+            self._device_connected = False
             self._report_disconnection()
 
         def _handle_display_update(self, daemon: whb04.Daemon) -> None:
@@ -383,11 +429,15 @@ if WHB04_SUPPORTED:
             )
             scroll.add_widget(lbl)
 
-            btn = Button(text="Exit", size_hint_y=None, height=dp(44))
+            buttons = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(44), spacing=dp(10))
+            btn_exit = Button(text=tr._("Exit"))
+            btn_continue = Button(text=tr._("Continue without Pendant"))
+            buttons.add_widget(btn_exit)
+            buttons.add_widget(btn_continue)
 
             content = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(10))
             content.add_widget(scroll)
-            content.add_widget(btn)
+            content.add_widget(buttons)
 
             popup = Popup(
                 title="Pendant Permission Error",
@@ -395,7 +445,8 @@ if WHB04_SUPPORTED:
                 size_hint=(0.85, 0.65),
                 auto_dismiss=False,
             )
-            btn.bind(on_release=lambda *_: App.get_running_app().stop())
+            btn_exit.bind(on_release=lambda *_: App.get_running_app().stop())
+            btn_continue.bind(on_release=lambda *_: popup.dismiss())
             popup.open()
 
 
@@ -474,6 +525,7 @@ class GamepadPendant(Pendant):
 
     # Callbacks
     def _handle_connect(self) -> None:
+        self._device_connected = True
         self._report_connection()
 
     def _handle_jog_axis(self, action: str, value: float) -> None:

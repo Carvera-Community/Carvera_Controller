@@ -47,3 +47,57 @@ def test_whb04_display_sanitizes_spindle_speed(spindle_vars, expected_speed):
     pendant._handle_display_update(daemon)
 
     assert daemon._display_spindle_speed == expected_speed
+
+
+def _permission_popup():
+    from kivy.core.window import Window
+    from kivy.uix.popup import Popup
+
+    return next(
+        child for child in Window.children if isinstance(child, Popup) and child.title == "Pendant Permission Error"
+    )
+
+
+def _popup_buttons(popup):
+    from kivy.uix.button import Button
+
+    return [widget for widget in popup.walk() if isinstance(widget, Button)]
+
+
+def test_permission_error_popup_can_exit_or_continue(monkeypatch):
+    from kivy.core.window import Window
+
+    stopped = []
+
+    class _App:
+        def stop(self):
+            stopped.append(True)
+
+    monkeypatch.setattr(pendant_module.App, "get_running_app", lambda: _App())
+    pendant = pendant_module.WHB04.__new__(pendant_module.WHB04)
+
+    def close(popup):
+        if popup.parent is not None:
+            Window.remove_widget(popup)
+
+    pendant._handle_permission_error(None)
+    popup = _permission_popup()
+    try:
+        labels = [button.text for button in _popup_buttons(popup)]
+        assert labels == ["Exit", "Continue without Pendant"]
+
+        dismissed = []
+        popup.dismiss = lambda *args, **kwargs: dismissed.append(True)
+        _popup_buttons(popup)[1].dispatch("on_release")
+        assert dismissed == [True]
+        assert stopped == []
+    finally:
+        close(popup)
+
+    pendant._handle_permission_error(None)
+    popup = _permission_popup()
+    try:
+        _popup_buttons(popup)[0].dispatch("on_release")
+        assert stopped == [True]
+    finally:
+        close(popup)

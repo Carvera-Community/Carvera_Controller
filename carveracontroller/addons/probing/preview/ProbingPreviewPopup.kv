@@ -1,3 +1,4 @@
+#:import widget_session carveracontroller.connections.widget_session
 <ProbingPreviewPopup>:
     size_hint: 0.5, 0.4
     pos_hint: {"right": 0.75, "top": 0.7}
@@ -36,7 +37,7 @@
                 id: manual_rvPopup
                 scroll_type: ['bars', 'content']
                 scroll_wheel_distance: dp(114)
-                data: app.mdi_data
+                data: app.session.mdi_data
                 bar_width: dp(20)
                 do_scroll_x: False
                 viewclass: 'ProbingRow'
@@ -54,11 +55,11 @@
             size_hint_y: 0.4
             spacing: dp(app.theme.spacing)
             Button:
-                text: tr._('Halt') if app.state == 'Run' else tr._('Close')
-                on_release: app.root.controller.estopCommand() if app.state == 'Run' else root.dismiss()
+                text: tr._('Halt') if app.session.state == 'Run' else tr._('Close')
+                on_release: widget_session(self).controller.estopCommand() if app.session.state == 'Run' else root.dismiss()
             Button:
                 text: tr._('Start')
-                disabled: (not root.gcode) or (app.state != 'Idle')
+                disabled: (not root.gcode) or (app.session.state != 'Idle')
                 on_release: root.start_probing()
 #                    root.dismiss()
             HelpButton:

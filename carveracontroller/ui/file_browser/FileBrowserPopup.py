@@ -26,6 +26,7 @@ from kivy.uix.modalview import ModalView
 
 from carveracontroller import Utils
 from carveracontroller.config_store import config_write_one
+from carveracontroller.connections import visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.action_button import PopupActionButton
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
@@ -188,12 +189,14 @@ class FileBrowserPopup(ModalView):
         super().on_open()
         self._bind_list_events()
         app = App.get_running_app()
-        if app is not None and not self._bound_app:
-            app.bind(
+        machine = visible_machine(app)
+        if machine is not None and not self._bound_app and hasattr(machine, "bind"):
+            machine.bind(
                 selected_remote_filename=self._on_job_changed,
                 selected_local_filename=self._on_job_changed,
                 state=self._on_app_state,
             )
+            self._bound_machine = machine
             self._bound_app = True
         Window.bind(size=self._on_window_size)
         self.set_compact_from_window()
@@ -207,13 +210,14 @@ class FileBrowserPopup(ModalView):
         return super().on_dismiss()
 
     def _unbind_app(self):
-        app = App.get_running_app()
-        if app is not None and self._bound_app:
-            app.unbind(
+        machine = getattr(self, "_bound_machine", None)
+        if machine is not None and self._bound_app:
+            machine.unbind(
                 selected_remote_filename=self._on_job_changed,
                 selected_local_filename=self._on_job_changed,
                 state=self._on_app_state,
             )
+        self._bound_machine = None
         self._bound_app = False
 
     def open_for_jobs(self):
@@ -229,7 +233,9 @@ class FileBrowserPopup(ModalView):
         if last in (LOCATION_DEVICE, LOCATION_MACHINE):
             self.location = last
         else:
-            self.location = LOCATION_MACHINE if app is not None and app.state != "N/A" else LOCATION_DEVICE
+            self.location = (
+                LOCATION_MACHINE if app is not None and visible_machine(app).state != "N/A" else LOCATION_DEVICE
+            )
         self._restore_device_dir()
         self._restore_machine_dir()
         self._prune_missing_selection()
@@ -463,8 +469,8 @@ class FileBrowserPopup(ModalView):
         makera = _makera()
         if app is None or makera is None:
             return
-        app.selected_local_filename = ""
-        app.selected_remote_filename = ""
+        visible_machine(app).selected_local_filename = ""
+        visible_machine(app).selected_remote_filename = ""
         makera.clear_selection()
         self._rebuild_list()
         self._sync_chrome()
@@ -495,11 +501,11 @@ class FileBrowserPopup(ModalView):
         makera = _makera()
         if app is None or makera is None:
             return
-        if app.state == "N/A":
+        if visible_machine(app).state == "N/A":
             self._rebuild_list(reset_scroll=True)
             self._sync_chrome()
             return
-        if app.state != "Idle":
+        if visible_machine(app).state != "Idle":
             self._rebuild_list(reset_scroll=True)
             self._sync_chrome()
             return
@@ -578,14 +584,16 @@ class FileBrowserPopup(ModalView):
         if app is None:
             return ""
         if self.location == LOCATION_MACHINE:
-            return app.selected_remote_filename or ""
-        return app.selected_local_filename or ""
+            return visible_machine(app).selected_remote_filename or ""
+        return visible_machine(app).selected_local_filename or ""
 
     def _current_is_preview(self) -> bool:
         app = App.get_running_app()
         if app is None:
             return False
-        return is_local_preview(app.selected_remote_filename or "", app.selected_local_filename or "")
+        return is_local_preview(
+            visible_machine(app).selected_remote_filename or "", visible_machine(app).selected_local_filename or ""
+        )
 
     def _thumbnail_cache(self):
         app = App.get_running_app()
@@ -1004,8 +1012,8 @@ class FileBrowserPopup(ModalView):
 
     def _action_state(self) -> ActionState:
         app = App.get_running_app()
-        connected = app is not None and app.state != "N/A"
-        idle = app is not None and app.state == "Idle"
+        connected = app is not None and visible_machine(app).state != "N/A"
+        idle = app is not None and visible_machine(app).state == "Idle"
         paths = self._selected_paths()
         highlight = self.selected_device_file if self.location == LOCATION_DEVICE else self.selected_machine_file
         file_count = sum(1 for path in paths if path and not self._path_is_dir(path))
@@ -1044,7 +1052,7 @@ class FileBrowserPopup(ModalView):
         self.sort_button_text = self._sort_label()
         self.curr_dir_name = os.path.basename(self.device_dir if self.location == LOCATION_DEVICE else self.machine_dir)
         self.device_tab_path = device_tab_path_display(self.device_dir)
-        connected = app is not None and app.state != "N/A"
+        connected = app is not None and visible_machine(app).state != "N/A"
         self.machine_tab_path = machine_tab_path_display(self.machine_dir, connected=connected, translate=tr._)
         self._rebuild_footer(state)
         self._sync_tool_buttons(state)
@@ -1055,8 +1063,8 @@ class FileBrowserPopup(ModalView):
             self.job_badge_text = ""
             self.can_clear_job = False
             return
-        remote = app.selected_remote_filename if app else ""
-        local = app.selected_local_filename if app else ""
+        remote = visible_machine(app).selected_remote_filename if app else ""
+        local = visible_machine(app).selected_local_filename if app else ""
         filename, badge, can_clear = current_file_banner(remote, local, translate=tr._)
         self.job_filename = filename
         self.job_badge_text = badge
@@ -1066,10 +1074,10 @@ class FileBrowserPopup(ModalView):
         if self.location != LOCATION_MACHINE or self.firmware_mode:
             self.listing_banner_text = ""
             return
-        if app is None or app.state == "N/A":
+        if app is None or visible_machine(app).state == "N/A":
             self.listing_banner_text = ""
             return
-        if app.state != "Idle":
+        if visible_machine(app).state != "Idle":
             self.listing_banner_text = tr._("Listing is paused while the machine is busy")
             return
         self.listing_banner_text = ""
@@ -1080,7 +1088,7 @@ class FileBrowserPopup(ModalView):
             self.show_list = False
             self.empty_state_text = tr._("Use Browse to pick a file on this device.")
             return
-        if self.location == LOCATION_MACHINE and (app is None or app.state == "N/A"):
+        if self.location == LOCATION_MACHINE and (app is None or visible_machine(app).state == "N/A"):
             self.show_empty_state = True
             self.show_list = False
             self.empty_state_text = tr._("Connect to browse files on the machine")
@@ -1313,8 +1321,12 @@ class FileBrowserPopup(ModalView):
 
 
 def _makera():
-    app = App.get_running_app()
-    return None if app is None else app.root
+    """The connection on screen.
+
+    The window root forwards public names only. Session methods such as the
+    machine connection key have to be read from the session itself.
+    """
+    return visible_machine(App.get_running_app())
 
 
 if "FileBrowserLocationTab" not in Factory.classes:

@@ -474,10 +474,10 @@ def test_step_text_scrolls_back_to_the_top():
 def test_help_menu_offers_documentation_then_the_tour():
     from kivy.uix.dropdown import DropDown
 
-    from carveracontroller.main import Makera
+    from carveracontroller.main import MachineSession
 
     menu_text = (_ROOT / "carveracontroller" / "makera.kv").read_text(encoding="utf-8")
-    assert "app.root.open_help_menu(self)" in menu_text
+    assert "widget_session(self).open_help_menu(self)" in menu_text
     assert "text: 'Guided tour'" not in menu_text
 
     menu = DropDown()
@@ -487,10 +487,10 @@ def test_help_menu_offers_documentation_then_the_tour():
         open_online_docs=Mock(),
         tutorial=SimpleNamespace(open_from_menu=Mock()),
     )
-    root._open_docs_from_help_menu = lambda *_args: Makera._open_docs_from_help_menu(root, *_args)
-    root._open_tour_from_help_menu = lambda *_args: Makera._open_tour_from_help_menu(root, *_args)
+    root._open_docs_from_help_menu = lambda *_args: MachineSession._open_docs_from_help_menu(root, *_args)
+    root._open_tour_from_help_menu = lambda *_args: MachineSession._open_tour_from_help_menu(root, *_args)
     with patch.object(DropDown, "open"):
-        Makera.open_help_menu(root, object())
+        MachineSession.open_help_menu(root, object())
     labels = [child.text for child in reversed(menu.container.children)]
     assert labels == ["Documentation", "Guided tour"]
 

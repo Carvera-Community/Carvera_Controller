@@ -45,7 +45,7 @@ def apply_demo_readout(root) -> None:
     app = App.get_running_app()
     if app is None:
         return
-    app.state = "Idle"
+    app.session.state = "Idle"
     status = getattr(root, "status_data_view", None)
     if status is not None:
         status.main_text = "Idle"
@@ -138,9 +138,9 @@ class Tutorial:
             return
         self._disconnect_for_tour()
         app = App.get_running_app()
-        self._saved_local = app.selected_local_filename if app is not None else ""
-        self._saved_remote = app.selected_remote_filename if app is not None else ""
-        self._saved_show_bar = bool(app.show_gcode_ctl_bar) if app is not None else False
+        self._saved_local = app.session.selected_local_filename if app is not None else ""
+        self._saved_remote = app.session.selected_remote_filename if app is not None else ""
+        self._saved_show_bar = bool(app.session.show_gcode_ctl_bar) if app is not None else False
         self._loaded_demo = False
         self._demo_path = ""
         self._load_thread = None
@@ -268,7 +268,7 @@ class Tutorial:
             self._ensure_sample()
             app = App.get_running_app()
             if app is not None:
-                app.show_gcode_ctl_bar = True
+                app.session.show_gcode_ctl_bar = True
             self._switch_screen(getattr(root, "cmd_manager", None), "gcode_cmd_page")
 
     def _switch_screen(self, manager, name: str) -> None:
@@ -365,8 +365,8 @@ class Tutorial:
             return
         app = App.get_running_app()
         if app is not None:
-            app.selected_local_filename = self._demo_path
-            app.selected_remote_filename = ""
+            app.session.selected_local_filename = self._demo_path
+            app.session.selected_remote_filename = ""
         self._loaded_demo = True
         thread = threading.Thread(target=self.root.load_gcode_file, args=(self._demo_path,), daemon=True)
         self._load_thread = thread
@@ -375,7 +375,7 @@ class Tutorial:
     def _restore_files(self) -> None:
         app = App.get_running_app()
         if app is not None:
-            app.show_gcode_ctl_bar = self._saved_show_bar
+            app.session.show_gcode_ctl_bar = self._saved_show_bar
         if not self._loaded_demo:
             return
         saved_local = self._saved_local
@@ -416,15 +416,15 @@ class Tutorial:
         app = App.get_running_app()
         if saved_local and os.path.isfile(saved_local):
             if app is not None:
-                app.selected_local_filename = saved_local
-                app.selected_remote_filename = saved_remote
+                app.session.selected_local_filename = saved_local
+                app.session.selected_remote_filename = saved_remote
             threading.Thread(target=root.load_gcode_file, args=(saved_local,), daemon=True).start()
             return
         if hasattr(root, "clear_selection"):
             root.clear_selection()
         if app is not None:
-            app.selected_local_filename = saved_local
-            app.selected_remote_filename = saved_remote
+            app.session.selected_local_filename = saved_local
+            app.session.selected_remote_filename = saved_remote
 
     def _delete_demo_file(self) -> None:
         path = self._demo_path
@@ -551,7 +551,7 @@ class Tutorial:
 
     def _decision(self) -> str:
         app = App.get_running_app()
-        state = app.state if app is not None else NOT_CONNECTED
+        state = app.session.state if app is not None else NOT_CONNECTED
         controller = getattr(self.root, "controller", None)
         link_busy = False
         if controller is not None:
