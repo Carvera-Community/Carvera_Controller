@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import webbrowser
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -971,32 +972,23 @@ class Controller:
                 continue
         return (True, None)
 
-    def _find_last_feed_rate(self, lines=None, start_line=None, feed_lookup=None):
+    def _find_last_feed_rate(self, lines, start_line):
         """
-        Return the feed rate (mm/min) in effect at start_line. Uses either pre-parsed
-        feed data from the CNC parser or scans gcode lines.
+        Return the cutting feed rate in effect at start_line by scanning gcode lines.
 
         Args:
-            lines: Gcode file lines (used when feed_lookup is None)
+            lines: Gcode file lines
             start_line: Line number to search backwards from (1-based)
-            feed_lookup: Optional dict mapping line_no (int) -> feed (float) from CNC
-                         coordinates; when provided, lines is not scanned.
 
         Returns:
             Feed rate value as float, or None if not found
         """
-        if feed_lookup is not None and start_line is not None:
-            try:
-                start_line = int(start_line)
-            except (ValueError, TypeError):
-                return None
-            for line_no in range(start_line, 0, -1):
-                if line_no in feed_lookup:
-                    return feed_lookup[line_no]
-            return None
+        return self._find_last_feed_rate_with_line(lines, start_line)[0]
 
+    def _find_last_feed_rate_with_line(self, lines, start_line):
+        """Like _find_last_feed_rate, but return (feed, line_number) or (None, None)."""
         if not lines:
-            return None
+            return (None, None)
 
         try:
             # Ensure start_line is an integer
@@ -1004,27 +996,63 @@ class Controller:
                 start_line = int(start_line)
             except (ValueError, TypeError):
                 logger.warning(f"Invalid start_line value: {start_line}")
-                return None
+                return (None, None)
 
             if start_line < 1 or start_line > len(lines):
-                return None
+                return (None, None)
 
-            # F is modal independently of a motion command, so the most recent
-            # feed word may be on a standalone or tightly packed G-code line.
+            # A standalone F sets the cutting feed, but F on G0 (explicit or modal)
+            # only affects that rapid move in the firmware and must not replace it.
             for i in range(start_line - 2, -1, -1):
-                for token in reversed(self._gcode_line_to_cmd_tokens(lines[i])):
+                tokens = self._gcode_line_to_cmd_tokens(lines[i])
+                for index in range(len(tokens) - 1, -1, -1):
+                    token = tokens[index]
                     if token[:1].upper() != "F":
                         continue
+                    preceding_motion = next(
+                        (
+                            cmd
+                            for previous in reversed(tokens[:index])
+                            for cmd in ("G0", "G1", "G2", "G3")
+                            if self._command_token_matches_base(previous, cmd)
+                        ),
+                        None,
+                    )
+                    if preceding_motion is None and tokens[0][:1].upper() != "F":
+                        # GcodeDispatch replays an X/Y/Z/A-leading block in the last motion mode
+                        preceding_motion = self._find_last_motion_mode(lines, i + 1)
+                    if preceding_motion == "G0":
+                        continue
                     try:
-                        return float(token[1:])
+                        return (float(token[1:]), i + 1)
                     except (ValueError, TypeError):
                         continue
 
-            return None
+            return (None, None)
 
         except Exception as e:
             logger.warning(f"Error finding feed rate before line {start_line}: {e}")
-            return None
+            return (None, None)
+
+    def _find_last_units_per_minute_feed(self, lines, start_line):
+        """
+        Return the last valid cutting feed set while G94 was active before start_line.
+
+        Skips inverse-time (G93) sections one at a time, so long G93 sections are
+        not rescanned once per F word.
+        """
+        search_line = start_line
+        while True:
+            feed, line_num = self._find_last_feed_rate_with_line(lines, search_line)
+            if line_num is None:
+                return None
+            # line_num + 1 includes a G93/G94 word on the F's own line
+            if self._find_last_modal_word(lines, line_num + 1, ("G93", "G94")) != "G93":
+                if math.isfinite(feed) and feed > 0:
+                    return feed
+                search_line = line_num
+                continue
+            _, search_line = self._find_command_line_number(lines, line_num + 1, "G93")
 
     def _gcode_line_to_cmd_tokens(self, original_line):
         """
@@ -1133,6 +1161,49 @@ class Controller:
                 return True
         return False
 
+    def _find_last_modal_word(self, lines, start_line, commands):
+        """
+        Return the command from ``commands`` in effect before start_line.
+
+        Searches only lines before start_line. When several candidates share a
+        line, the last matching word on that line wins.
+        """
+        found = []
+        for cmd in commands:
+            _, line_num = self._find_command_line_number(lines, start_line, cmd)
+            if line_num is not None:
+                found.append((line_num, cmd))
+        if not found:
+            return None
+
+        last_line = max(line_num for line_num, _cmd in found)
+        on_line = [cmd for line_num, cmd in found if line_num == last_line]
+        if len(on_line) == 1:
+            return on_line[0]
+
+        last_mode = None
+        try:
+            for tok in self._gcode_line_to_cmd_tokens(lines[last_line - 1]):
+                for cmd in commands:
+                    if self._command_token_matches_base(tok, cmd):
+                        last_mode = cmd
+        except IndexError as e:
+            logger.warning("Could not read line %s for modal tie-break: %s", last_line, e)
+        return last_mode or on_line[-1]
+
+    def _find_last_motion_mode(self, lines, start_line):
+        """Find the motion mode, including the firmware's standalone F shorthand."""
+        for line in reversed(lines[: int(start_line) - 1]):
+            tokens = self._gcode_line_to_cmd_tokens(line)
+            for token in reversed(tokens):
+                for cmd in ("G0", "G1", "G2", "G3"):
+                    if self._command_token_matches_base(token, cmd):
+                        return cmd
+            if tokens and tokens[0][:1].upper() == "F":
+                # GcodeDispatch rewrites an F-leading block to G1 F...
+                return "G1"
+        return None
+
     def resume_playback_warnings(self, commands):
         """
         Inspect resume-at-line command preview and return missing-state warning keys.
@@ -1174,122 +1245,97 @@ class Controller:
 
         # Use the line immediately before start_line so that _get_line_position_from_gcode_viewer
         # returns the machine state after executing through that line.
-        prev_line = max(1, start_line_int - 1) if start_line_int is not None else None
-        position = self._get_line_position_from_gcode_viewer(prev_line) if prev_line else (None, None, None, None)
-        x, y, z, a = position
+        x, y, z, a = self._get_line_position_from_gcode_viewer(max(1, start_line_int - 1))
 
         app = App.get_running_app() if App is not None else None
 
         # Find additional commands to insert after "goto"
         # Note the use of buffer is to avoid the firmware bug https://github.com/Carvera-Community/Carvera_Community_Firmware/issues/211
         additional_commands = []
-        m6_line = None
 
-        if lines:
-            # Search for G20 or G21 (unit mode) - take the last one found
-            _, g20_line = self._find_command_line_number(lines, start_line, "G20")
-            _, g21_line = self._find_command_line_number(lines, start_line, "G21")
-            # Determine which was found last by checking which line number is higher
-            if g20_line is not None and g21_line is not None:
-                # Both found, take the one with higher line number (more recent)
-                if g20_line > g21_line:
-                    additional_commands.append("buffer G20")
-                else:
-                    additional_commands.append("buffer G21")
-            elif g20_line:
-                additional_commands.append("buffer G20")
-            elif g21_line:
-                additional_commands.append("buffer G21")
+        # Units and arc plane. G0/G1 positioning does not change the plane, but
+        # play/goto skips the G17/G18/G19 that the resumed arc was using.
+        for group in (("G20", "G21"), ("G17", "G18", "G19")):
+            mode = self._find_last_modal_word(lines, start_line, group)
+            if mode:
+                additional_commands.append(f"buffer {mode}")
 
-            # Absolute vs incremental distance mode (G90 / G91), including on shared lines e.g. G90 G94
-            _, g90_line = self._find_command_line_number(lines, start_line, "G90")
-            _, g91_line = self._find_command_line_number(lines, start_line, "G91")
-            if g90_line is not None and g91_line is not None:
-                if g90_line > g91_line:
-                    additional_commands.append("buffer G90")
-                elif g91_line > g90_line:
-                    additional_commands.append("buffer G91")
-                else:
-                    # Same line: last G90/G91 word wins (e.g. G91 G90)
-                    last_mode = None
-                    try:
-                        joint_line = lines[g90_line - 1]
-                        for tok in self._gcode_line_to_cmd_tokens(joint_line):
-                            tu = tok.upper()
-                            if tu == "G90":
-                                last_mode = "G90"
-                            elif tu == "G91":
-                                last_mode = "G91"
-                    except IndexError as e:
-                        logger.warning(
-                            "Could not read line %s for G90/G91 tie-break: %s",
-                            g90_line,
-                            e,
-                        )
-                    if last_mode:
-                        additional_commands.append(f"buffer {last_mode}")
-            elif g90_line:
-                additional_commands.append("buffer G90")
-            elif g91_line:
-                additional_commands.append("buffer G91")
+        # The recovery moves use absolute positions from the viewer, so G91 is
+        # only restored once positioning is done.
+        distance_mode = self._find_last_modal_word(lines, start_line, ("G90", "G91"))
+        additional_commands.append("buffer G90")
 
-            # Search for WCS coordinate space - find the last one used
-            wcs_commands = [
-                ("G54", self._find_command_line_number(lines, start_line, "G54")),
-                ("G55", self._find_command_line_number(lines, start_line, "G55")),
-                ("G56", self._find_command_line_number(lines, start_line, "G56")),
-                ("G57", self._find_command_line_number(lines, start_line, "G57")),
-                ("G58", self._find_command_line_number(lines, start_line, "G58")),
-                ("G59", self._find_command_line_number(lines, start_line, "G59")),
-                ("G59.1", self._find_command_line_number(lines, start_line, "G59.1")),
-                ("G59.2", self._find_command_line_number(lines, start_line, "G59.2")),
-                ("G59.3", self._find_command_line_number(lines, start_line, "G59.3")),
-            ]
-            # Find the WCS command with the highest line number (most recent)
-            last_wcs = None
-            last_wcs_line = 0
-            for wcs_cmd, (wcs_cmd_str, wcs_line) in wcs_commands:
-                if wcs_line is not None and wcs_line > last_wcs_line:
-                    last_wcs = wcs_cmd
-                    last_wcs_line = wcs_line
-            if last_wcs:
-                additional_commands.append(f"buffer {last_wcs}")
+        # A previous job may have left G93 active, and the firmware keeps it
+        # through abort and resume. Tool change scripts issue G1 F moves that
+        # must be read as mm/min, so G93 is only switched on after positioning.
+        additional_commands.append("buffer G94")
 
-            # Search for M7 (air assist on) and M9 (air assist off)
-            _, m7_line = self._find_command_line_number(lines, start_line, "M7")
-            _, m9_line = self._find_command_line_number(lines, start_line, "M9")
-            if m7_line is not None and m9_line is not None:
-                if m7_line > m9_line:
-                    additional_commands.append("buffer M7")
-            elif m7_line:
-                additional_commands.append("buffer M7")
+        # Last WCS
+        wcs = self._find_last_modal_word(
+            lines, start_line, ("G54", "G55", "G56", "G57", "G58", "G59", "G59.1", "G59.2", "G59.3")
+        )
+        if wcs:
+            additional_commands.append(f"buffer {wcs}")
 
-            # Search for M6 (tool change)
-            # +1 to start_line because would be silly to change to the previous tool only to change to something else
-            # _find_command_line_number() only searchs backwards
-            m6_cmd, m6_line = self._find_command_line_number(lines, start_line_int + 1, "M6")
-            if m6_cmd:
-                additional_commands.append(f"buffer {m6_cmd}")
+        # M7 (air assist on) and M9 (air assist off)
+        if self._find_last_modal_word(lines, start_line, ("M7", "M9")) == "M7":
+            additional_commands.append("buffer M7")
 
-            # Search for M3 (spindle on), M5 (spindle off), M321 (laser mode on), and M322 (laser mode off)
-            m3_cmd, m3_line = self._find_command_line_number(lines, start_line, "M3")
-            _, m5_line = self._find_command_line_number(lines, start_line, "M5")
-            _, m321_line = self._find_command_line_number(lines, start_line, "M321")
-            _, m322_line = self._find_command_line_number(lines, start_line, "M322")
+        # Search for M6 (tool change)
+        # +1 to start_line because would be silly to change to the previous tool only to change to something else
+        # _find_command_line_number() only searchs backwards
+        m6_cmd, m6_line = self._find_command_line_number(lines, start_line_int + 1, "M6")
+        if m6_cmd:
+            additional_commands.append(f"buffer {m6_cmd}")
 
-            if (m321_line or 0) > max(
-                m322_line or 0, m5_line or 0, m3_line or 0
-            ):  # Yucky way to compare with vars that might be NoneType. Sorry
-                # Laser mode was last used
-                additional_commands.append("buffer M321")
-            elif (m3_line or 0) > max(m321_line or 0, m5_line or 0):
-                # Spindle mode was last used
-                # Need to search for last spindle speed since it could have been set in a different command
-                spindle_speed = self._find_m3_spindle_speed(lines, start_line)
-                if spindle_speed is not None:
-                    additional_commands.append(f"buffer M3 S{spindle_speed:.0f}")
-                else:
-                    additional_commands.append("buffer M3")
+        # Search for M3 (spindle on), M5 (spindle off), M321 (laser mode on), and M322 (laser mode off)
+        m3_cmd, m3_line = self._find_command_line_number(lines, start_line, "M3")
+        _, m5_line = self._find_command_line_number(lines, start_line, "M5")
+        _, m321_line = self._find_command_line_number(lines, start_line, "M321")
+        _, m322_line = self._find_command_line_number(lines, start_line, "M322")
+
+        if (m321_line or 0) > max(
+            m322_line or 0, m5_line or 0, m3_line or 0
+        ):  # Yucky way to compare with vars that might be NoneType. Sorry
+            # Laser mode was last used
+            additional_commands.append("buffer M321")
+        elif (m3_line or 0) > max(m321_line or 0, m5_line or 0):
+            # Spindle mode was last used
+            # Need to search for last spindle speed since it could have been set in a different command
+            spindle_speed = self._find_m3_spindle_speed(lines, start_line)
+            if spindle_speed is not None:
+                additional_commands.append(f"buffer M3 S{spindle_speed:.0f}")
+            else:
+                additional_commands.append("buffer M3")
+
+        feed_mode = self._find_last_modal_word(lines, start_line, ("G93", "G94")) or "G94"
+        feed_rate = self._find_last_feed_rate(lines, start_line)
+        if feed_rate is not None and (not math.isfinite(feed_rate) or feed_rate <= 0):
+            feed_rate = None
+        motion_mode = self._find_last_motion_mode(lines, start_line)
+        restore_z = z is not None and (m6_line is None or self._has_movement_after_line(lines, m6_line, start_line_int))
+
+        # An inverse-time F describes the duration of a particular CAM move, not a
+        # safe plunge speed. Plunge in G94 at the file's last per-minute feed and
+        # switch to G93 afterwards.
+        plunge_in_g94 = feed_mode == "G93" and restore_z
+        plunge_feed = feed_rate
+        if plunge_in_g94:
+            plunge_feed = self._find_last_units_per_minute_feed(lines, start_line)
+            if plunge_feed is None:
+                raise ValueError(
+                    "Cannot safely restore the Z position in G93 inverse-time feed mode: "
+                    "no G94 feed rate found before the resume line"
+                )
+        # The firmware halts on a G93 G1/G2/G3 without F, including the
+        # zero-travel move used below to restore the motion mode.
+        if feed_rate is None and feed_mode == "G93" and motion_mode in ("G1", "G2", "G3"):
+            raise ValueError("Cannot safely resume: no valid feed rate found before the resume line")
+
+        def format_feed(value):
+            # G-code does not support exponent notation. Preserve fractional feeds,
+            # particularly the small values commonly used with inverse-time mode.
+            return format(Decimal(str(value)).normalize(), "f")
 
         # Add SafeZ movement (G53 G0 Z-2)
         # This should come after coordinate system setup but before position movement
@@ -1310,17 +1356,33 @@ class Controller:
         if a is not None and app is not None and app.has_4axis:
             a_machine = a * -1  # need to flip positive to negative due to a "right hand rule" rotation in gcode viewer
             additional_commands.append(f"buffer G0 A{a_machine:.3f}")
+        if feed_mode == "G93" and not plunge_in_g94:
+            additional_commands.append("buffer G93")
+
         # Set the G1 feed modal
-        feed_rate = None
-        if lines:
-            feed_rate = self._find_last_feed_rate(lines, start_line)
-        if feed_rate:
-            additional_commands.append(f"buffer G1 F{feed_rate:.0f}")
+        if plunge_feed is not None:
+            additional_commands.append(f"buffer G1 F{format_feed(plunge_feed)}")
 
         # Add G1 movement into the Z position if tool change line is before than any movements
         # If no movements have occured between tool change and prev_line then the Z position isn't correct
-        if z is not None and (m6_line is None or self._has_movement_after_line(lines, m6_line, start_line_int)):
+        if restore_z:
             additional_commands.append(f"buffer G1 Z{z:.3f}")
+
+        if plunge_in_g94:
+            additional_commands.append("buffer G93")
+
+        if distance_mode == "G91":
+            additional_commands.append("buffer G91")
+
+        # Positioning above leaves motion mode at whichever of G0/G1 ran last. A
+        # later file line that omits the motion word is replayed in that mode, so
+        # a modal G1 cut could run as a rapid and a modal G2/G3 chain as straight
+        # moves. Restore the file's motion mode last. The firmware treats a motion
+        # word with no endpoint as a mode change (zero travel).
+        # G93 requires an F on every G1/G2/G3 block, even a zero-travel block.
+        if motion_mode is not None:
+            motion_feed = f" F{format_feed(feed_rate)}" if feed_mode == "G93" and motion_mode != "G0" else ""
+            additional_commands.append(f"buffer {motion_mode}{motion_feed}")
 
         # the goto command in firmware is bugged in versions < 2.1.0c and Makera releases
         # the bug is that it goes to the end of the line specified instead of start.
