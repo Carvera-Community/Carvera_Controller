@@ -10187,9 +10187,9 @@ class Makera(RelativeLayout):
         threading.Thread(target=set_resolution, args=(host, value), daemon=True).start()
 
     # -----------------------------------------------------------------------
-    def _show_camera_frame(self, jpeg):
+    def _show_camera_frame(self, frame):
         camera_view = self.ids.camera_view
-        camera_view.show_frame(jpeg)
+        camera_view.show_frame(frame)
         # The machine cannot be asked what resolution it is on, so the frames
         # themselves are what keeps the picker honest.
         texture = camera_view.texture
