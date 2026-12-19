@@ -291,13 +291,17 @@
         Rectangle:
             pos: self.pos
             size: self.size
-    text_size: self.size
+    size_hint_y: None
+    text_size: self.width, None
     halign: 'left'
-    shorten: True
-    shorten_from: 'right'
+    valign: 'top'
+    shorten: False
+    height: max(dp(20), self.texture_size[1])
 
 <GCodeRow>:
     orientation: 'horizontal'
+    size_hint_y: None
+    height: max(dp(20), code_label.texture_size[1])
     spacing: dp(4)
     padding: dp(2), 0
     canvas.before:
@@ -321,15 +325,17 @@
         opacity: 1 if root.is_resume_line else 0
         source: 'data/open_iconic_UI/flag-8x.png'
     Label:
+        id: code_label
         text: root.highlighted_text or root.text
         font_name: app.theme.font_code_list
         markup: True
         color: root.color
         halign: 'left'
-        valign: 'middle'
-        text_size: self.size
-        shorten: True
-        shorten_from: 'right'
+        valign: 'top'
+        size_hint_y: None
+        height: self.texture_size[1]
+        text_size: self.width, None
+        shorten: False
 
 <GridBoxLayout@BoxLayout>:
     orientation: 'vertical'

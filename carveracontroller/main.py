@@ -2433,8 +2433,22 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind_intellisense_hover()
+        self.size_hint_y = None
+        self.shorten = False
+        self.bind(width=self._sync_wrap_width, texture_size=self._sync_wrapped_height)
+        self._sync_wrap_width()
+
+    def _sync_wrap_width(self, *_args):
+        self.text_size = (self.width, None)
+
+    def _sync_wrapped_height(self, *_args):
+        height = max(code_list_row_min_height(), self.texture_size[1])
+        if self.height != height:
+            self.height = height
+        store_code_list_row_height(self, height)
 
     def refresh_view_attrs(self, rv, index, data):
+        self._recycle_view = rv
         self.intellisense_on_recycle()
         result = super().refresh_view_attrs(rv, index, data)
         plain = data.get("text") or ""
@@ -2448,6 +2462,7 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
         display = highlighted or plain
         if self.text != display:
             self.text = display
+        self._sync_wrapped_height()
         return result
 
     def apply_selection(self, rv, index, is_selected):
@@ -2460,6 +2475,33 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
 
 
 Factory.register("Row", cls=Row)
+
+
+def code_list_row_min_height():
+    """Minimum height for a G-code or MDI history row."""
+    return dp(20)
+
+
+def store_code_list_row_height(row, height):
+    """Keep the recycle-view layout in sync with a wrapped row's height."""
+    rv = getattr(row, "_recycle_view", None)
+    index = getattr(row, "index", None)
+    if rv is None or index is None:
+        return
+    data = getattr(rv, "data", None)
+    if data is None or index < 0 or index >= len(data):
+        return
+    item = data[index]
+    if item.get("height") != height:
+        item["height"] = height
+
+
+def reflow_code_list_rows(rv, *_args):
+    """Drop cached wrap heights after the list width changes."""
+    if rv is None or not getattr(rv, "data", None):
+        return
+    Clock.unschedule(rv._apply_code_list_reflow)
+    Clock.schedule_once(rv._apply_code_list_reflow, 0)
 
 
 class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
@@ -2480,8 +2522,38 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind_intellisense_hover()
+        self.size_hint_y = None
+        self.bind(height=self._store_wrapped_height)
+
+    def on_kv_post(self, _base_widget):
+        label = self._code_label()
+        if label is not None:
+            label.shorten = False
+            label.bind(width=self._sync_code_label_wrap, texture_size=self._sync_wrapped_height)
+            self._sync_code_label_wrap()
+            self._sync_wrapped_height()
+
+    def _sync_code_label_wrap(self, *_args):
+        label = self._code_label()
+        if label is not None:
+            label.text_size = (label.width, None)
+
+    def _code_label(self):
+        return self.ids.get("code_label") if getattr(self, "ids", None) else None
+
+    def _sync_wrapped_height(self, *_args):
+        label = self._code_label()
+        texture_height = label.texture_size[1] if label is not None else 0
+        height = max(code_list_row_min_height(), texture_height)
+        if self.height != height:
+            self.height = height
+        store_code_list_row_height(self, height)
+
+    def _store_wrapped_height(self, _instance, height):
+        store_code_list_row_height(self, height)
 
     def refresh_view_attrs(self, rv, index, data):
+        self._recycle_view = rv
         self.index = index
         self.intellisense_on_recycle()
         # Unbind previous resume-line updates when recycled
@@ -2497,6 +2569,7 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
         super().refresh_view_attrs(rv, index, data)
         # Markup is only needed for rows the recycle view actually shows.
         self.highlighted_text = self._markup_for_visible_line(data.get("text") or "")
+        self._sync_wrapped_height()
         self._update_is_resume_line()
         # Bind so flag updates when user changes resume line in popup
         app = App.get_running_app()
@@ -2643,6 +2716,24 @@ class GCodeRV(RecycleView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind(scroll_y=self._on_intel_scroll)
+        self.bind(width=self._reflow_wrapped_rows)
+
+    def _reflow_wrapped_rows(self, *_args):
+        reflow_code_list_rows(self)
+
+    def _apply_code_list_reflow(self, _dt):
+        if not self.data:
+            return
+        rows = []
+        changed = False
+        for item in self.data:
+            row = dict(item)
+            if "height" in row:
+                row.pop("height")
+                changed = True
+            rows.append(row)
+        if changed:
+            self.data = rows
 
     def _on_intel_scroll(self, *_args):
         hide_gcode_explain()
@@ -2691,6 +2782,24 @@ class ManualRV(RecycleView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind(scroll_y=self._on_intel_scroll)
+        self.bind(width=self._reflow_wrapped_rows)
+
+    def _reflow_wrapped_rows(self, *_args):
+        reflow_code_list_rows(self)
+
+    def _apply_code_list_reflow(self, _dt):
+        if not self.data:
+            return
+        rows = []
+        changed = False
+        for item in self.data:
+            row = dict(item)
+            if "height" in row:
+                row.pop("height")
+                changed = True
+            rows.append(row)
+        if changed:
+            self.data = rows
 
     def _on_intel_scroll(self, *_args):
         hide_gcode_explain()
