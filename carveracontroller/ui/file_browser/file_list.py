@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import time
 
-from kivy.clock import Clock
 from kivy.compat import string_types
 from kivy.core.window import Window
 from kivy.factory import Factory
@@ -17,14 +16,21 @@ from kivy.uix.recycleview import RecycleView
 from kivy.uix.recycleview.views import RecycleDataViewBehavior
 from kivy.uix.widget import Widget
 
-from carveracontroller.addons.tooltips.Tooltips import Tooltip, _compute_tooltip_box_size, tooltips_suppressed
+from carveracontroller.addons.tooltips.Tooltips import (
+    Tooltip,
+    TooltipHoverMixin,
+    _compute_tooltip_box_size,
+    bind_tooltip_mouse,
+    tooltips_suppressed,
+    unbind_tooltip_mouse,
+)
 
 from .sources import KIND_FILE, KIND_FOLDER
 
 THUMB_TOOLTIP_SIDE = 280
 
 
-class FileBrowserThumb(Widget):
+class FileBrowserThumb(TooltipHoverMixin, Widget):
     """In-row G-code preview used in place of the type icon. Hover shows a larger tooltip; clicks pass through."""
 
     source = StringProperty("")
@@ -33,8 +39,7 @@ class FileBrowserThumb(Widget):
     show_tooltips = BooleanProperty(False)
 
     def __init__(self, **kwargs):
-        self._tooltip = None
-        self._hover_pos = None
+        self._init_tooltip_hover()
         self._mouse_bound = False
         super().__init__(**kwargs)
         if sys.platform == "ios":
@@ -60,14 +65,22 @@ class FileBrowserThumb(Widget):
     def _bind_mouse(self):
         if self._mouse_bound or sys.platform == "ios":
             return
-        Window.bind(mouse_pos=self.on_mouse_pos)
+        bind_tooltip_mouse(self)
         self._mouse_bound = True
 
     def _unbind_mouse(self):
         if not self._mouse_bound:
             return
-        Window.unbind(mouse_pos=self.on_mouse_pos)
+        unbind_tooltip_mouse(self)
         self._mouse_bound = False
+
+    def _tooltip_has_content(self) -> bool:
+        return bool(self.source)
+
+    def _tooltip_hover_blocked(self) -> bool:
+        if not self.show_tooltips or not self.source or not self.get_root_window():
+            return True
+        return self._is_blocked_by_modal()
 
     def _is_blocked_by_modal(self):
         if tooltips_suppressed():
@@ -152,20 +165,6 @@ class FileBrowserThumb(Widget):
         self._tooltip.size = (width, height)
         self._tooltip.canvas.ask_update()
 
-    def on_mouse_pos(self, *_args):
-        if not self.show_tooltips or not self.source or not self.get_root_window():
-            self.close_tooltip()
-            return
-        if self._is_blocked_by_modal():
-            self.close_tooltip()
-            return
-        pos = _args[1]
-        Clock.unschedule(self.display_tooltip)
-        self.close_tooltip()
-        if self.collide_point(*self.to_widget(*pos)):
-            self._hover_pos = pos
-            Clock.schedule_once(self.display_tooltip, self.tooltip_delay)
-
     def _layout_tooltip_at(self, pos):
         if not self.source:
             return
@@ -181,12 +180,8 @@ class FileBrowserThumb(Widget):
             y = window_height - tooltip_height - 40
         self._tooltip.pos = (x, y)
 
-    def close_tooltip(self, *_args):
-        Clock.unschedule(self.display_tooltip)
-        if self._tooltip is not None:
-            Window.remove_widget(self._tooltip)
-
     def display_tooltip(self, *_args):
+        self._display_pending = False
         if not self.source:
             return
         if self._hover_pos is not None:

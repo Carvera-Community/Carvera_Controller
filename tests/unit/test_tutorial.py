@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from kivy.base import EventLoop
 from kivy.config import Config
 from kivy.core.window import Window
+from kivy.metrics import dp
 
 from carveracontroller.CNC import CNC
 from carveracontroller.Controller import Controller
@@ -377,8 +378,12 @@ def test_welcome_doc_link_opens_from_its_on_screen_position():
     try:
         overlay.body.markup = True
         overlay.body.text = f"Docs [ref={DOCS_URL}][color=#32a4ce][u]{DOCS_URL}[/u][/color][/ref]"
-        overlay.card.pos = (300, 220)
-        overlay.card.size = (480, 260)
+        # The card's children (header, button row, padding, spacing) are all
+        # dp-sized, so the card box itself must be dp-sized too: at a 2x
+        # density the fixed children outgrow a raw-pixel 260px height and
+        # collapse body_scroll to zero.
+        overlay.card.pos = (dp(300), dp(220))
+        overlay.card.size = (dp(480), dp(260))
         for _ in range(8):
             EventLoop.idle()
         overlay._sync_body_width()

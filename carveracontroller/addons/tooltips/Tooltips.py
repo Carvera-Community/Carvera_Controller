@@ -1,4 +1,5 @@
 import sys
+import weakref
 import webbrowser
 
 from kivy.app import App
@@ -64,6 +65,177 @@ def is_blocked_by_modal(widget=None):
         except Exception:
             return True
     return False
+
+
+def _tooltip_pointer_over(widget, pos) -> bool:
+    try:
+        return bool(widget.collide_point(*widget.to_widget(*pos)))
+    except Exception:
+        return False
+
+
+class _TooltipHoverDispatcher:
+    """Fan mouse motion out only to tooltip widgets that need it.
+
+    Idle widgets used to hit-test and run a full hover handler on every
+    ``Window.mouse_pos`` event. While the pointer stays on the same hovered
+    widgets, this dispatcher skips the rest of the registry entirely.
+    """
+
+    def __init__(self) -> None:
+        self._widgets: weakref.WeakSet = weakref.WeakSet()
+        self._hovered: list = []
+        self._bound = False
+
+    def register(self, widget) -> None:
+        self._widgets.add(widget)
+        if not self._bound:
+            Window.bind(mouse_pos=self._on_mouse_pos)
+            self._bound = True
+
+    def unregister(self, widget) -> None:
+        self._widgets.discard(widget)
+        self._hovered = [hovered for hovered in self._hovered if hovered is not widget]
+
+    def dispatch(self, window, pos) -> None:
+        self._on_mouse_pos(window, pos)
+
+    def _live_widgets(self) -> list:
+        return [widget for widget in list(self._widgets) if widget is not None]
+
+    def _on_mouse_pos(self, window, pos) -> None:
+        widgets = self._live_widgets()
+        live_ids = {id(widget) for widget in widgets}
+        self._hovered = [widget for widget in self._hovered if id(widget) in live_ids]
+        notified: set[int] = set()
+
+        def notify(widget) -> None:
+            widget_id = id(widget)
+            if widget_id in notified:
+                return
+            notified.add(widget_id)
+            widget.on_mouse_pos(window, pos)
+
+        for widget in widgets:
+            is_active = getattr(widget, "tooltip_hover_is_active", None)
+            if callable(is_active) and is_active():
+                notify(widget)
+
+        still_hovered = []
+        left_previous = False
+        previous = list(self._hovered)
+        for widget in previous:
+            if widget not in widgets:
+                left_previous = True
+                continue
+            if _tooltip_pointer_over(widget, pos):
+                still_hovered.append(widget)
+                notify(widget)
+            else:
+                left_previous = True
+                notify(widget)
+
+        # Pointer stayed on the same hovered widgets: idle widgets need no hit-test.
+        if previous and still_hovered and not left_previous and len(still_hovered) == len(previous):
+            self._hovered = still_hovered
+            return
+
+        hovered = list(still_hovered)
+        for widget in widgets:
+            if id(widget) in notified:
+                if widget not in hovered and _tooltip_pointer_over(widget, pos):
+                    hovered.append(widget)
+                continue
+            if _tooltip_pointer_over(widget, pos):
+                notify(widget)
+                hovered.append(widget)
+        self._hovered = hovered
+
+
+_tooltip_hover_dispatcher = _TooltipHoverDispatcher()
+
+
+def bind_tooltip_mouse(widget) -> None:
+    """Register ``widget`` for shared hover dispatch."""
+    _tooltip_hover_dispatcher.register(widget)
+
+
+def unbind_tooltip_mouse(widget) -> None:
+    """Stop delivering hover events to ``widget``."""
+    _tooltip_hover_dispatcher.unregister(widget)
+
+
+def dispatch_tooltip_hover(window, pos) -> None:
+    """Send one hover sample through the shared dispatcher. Used by tests."""
+    _tooltip_hover_dispatcher.dispatch(window, pos)
+
+
+class TooltipHoverMixin:
+    """Shared hover scheduling, idle skip, and tooltip teardown."""
+
+    def _init_tooltip_hover(self) -> None:
+        self._tooltip = None
+        self._display_pending = False
+        self._hover_pos = None
+
+    def _bind_tooltip_hover(self) -> None:
+        if sys.platform == "ios":
+            return
+        bind_tooltip_mouse(self)
+        self.fbind("parent", self._on_tooltip_hover_parent)
+
+    def _on_tooltip_hover_parent(self, _instance, parent) -> None:
+        if parent is None:
+            self.close_tooltip()
+            unbind_tooltip_mouse(self)
+        elif sys.platform != "ios":
+            bind_tooltip_mouse(self)
+
+    def tooltip_hover_is_active(self) -> bool:
+        tooltip = getattr(self, "_tooltip", None)
+        return bool(self._display_pending or (tooltip is not None and tooltip.parent is not None))
+
+    def _skip_idle_tooltip_hover(self, pos) -> bool:
+        # File-browser thumbnails build their tooltip on first hover, so a
+        # missing tooltip is idle only while the pointer is elsewhere.
+        return not self.tooltip_hover_is_active() and not _tooltip_pointer_over(self, pos)
+
+    def _tooltip_has_content(self) -> bool:
+        return bool(getattr(self, "tooltip_txt", "") or getattr(self, "tooltip_image", ""))
+
+    def _tooltip_hover_blocked(self) -> bool:
+        if not getattr(self, "show_tooltips", False):
+            return True
+        if not self.get_root_window():
+            return True
+        if not self._tooltip_has_content():
+            return True
+        if getattr(self, "disabled", False):
+            return True
+        return is_blocked_by_modal(self)
+
+    def on_mouse_pos(self, *args):
+        # Fast path: skip the modal scan, size/pos writes and no-op removals
+        # when nothing is attached, nothing is pending and the pointer is away.
+        pos = args[1]
+        if self._skip_idle_tooltip_hover(pos):
+            return
+        if self._tooltip_hover_blocked():
+            self.close_tooltip()
+            return
+        self._layout_tooltip_at(pos)
+        self.close_tooltip()
+        if _tooltip_pointer_over(self, pos):
+            self._hover_pos = pos
+            self._display_pending = True
+            Clock.schedule_once(self.display_tooltip, self.tooltip_delay)
+
+    def close_tooltip(self, *args):
+        self._display_pending = False
+        Clock.unschedule(self.display_tooltip)
+        tooltip = getattr(self, "_tooltip", None)
+        if tooltip is not None and tooltip.parent is not None:
+            Window.remove_widget(tooltip)  # for memory leaks
 
 
 def _compute_tooltip_box_size(
@@ -135,7 +307,7 @@ class ToolTipContentLabel(Label):
             self.texture_update()
 
 
-class ToolTipSwitch(Switch):
+class ToolTipSwitch(TooltipHoverMixin, Switch):
     tooltip_txt = StringProperty("")
     tooltip_cls = ObjectProperty(Tooltip)
     tooltip_image = StringProperty("")
@@ -144,7 +316,7 @@ class ToolTipSwitch(Switch):
     tooltip_image_size = ObjectProperty(None, allownone=True)
 
     def __init__(self, **kwargs):
-        self._tooltip = None
+        self._init_tooltip_hover()
         super().__init__(**kwargs)
         # On iOS, tooltips are not supported, so we disable them
         if sys.platform == "ios":
@@ -154,7 +326,7 @@ class ToolTipSwitch(Switch):
         fbind("tooltip_txt", self._update_tooltip)
         fbind("tooltip_image", self._update_image)
         fbind("tooltip_image_size", self._update_image_size)
-        Window.bind(mouse_pos=self.on_mouse_pos)
+        self._bind_tooltip_hover()
         self.bind(on_release=self.close_tooltip)
         self._build_tooltip()
 
@@ -226,30 +398,7 @@ class ToolTipSwitch(Switch):
         self._tooltip.canvas.ask_update()  # Force UI refresh
         self._tooltip.ids.tooltip_label.texture_update()
 
-    def on_mouse_pos(self, *args):
-        if not self.show_tooltips:
-            self.close_tooltip()
-            return
-
-        if not self.get_root_window():
-            self.close_tooltip()
-            return
-
-        if not self.tooltip_txt and not self.tooltip_image:
-            self.close_tooltip()
-            return
-
-        if self.disabled:
-            self.close_tooltip()
-            return
-
-        if is_blocked_by_modal(self):
-            self.close_tooltip()
-            return
-
-        pos = args[1]
-        tooltip_width, tooltip_height = self._tooltip.size
-        window_width, window_height = Window.size
+    def _layout_tooltip_at(self, pos):
         tooltip_label = self._tooltip.ids.tooltip_label
         tooltip_image = self._tooltip.ids.tooltip_image
 
@@ -263,6 +412,7 @@ class ToolTipSwitch(Switch):
         tooltip_width = max(text_width, image_width, TOOLTIP_MIN_WIDTH if self.tooltip_txt else 0)
         tooltip_height = tooltip_label.texture_size[1] + tooltip_image.height + tooltip_padding
         self._tooltip.size = (tooltip_width, tooltip_height)
+        window_width, window_height = Window.size
         x = pos[0]
         y = pos[1]
         if x + tooltip_width > window_width:
@@ -273,22 +423,14 @@ class ToolTipSwitch(Switch):
             y = window_height - tooltip_height - 40
         self._tooltip.pos = (x, y)
 
-        Clock.unschedule(self.display_tooltip)
-        self.close_tooltip()
-        if self.collide_point(*self.to_widget(*pos)):
-            Clock.schedule_once(self.display_tooltip, self.tooltip_delay)
-
-    def close_tooltip(self, *args):
-        if self._tooltip:  # for memory leaks
-            Window.remove_widget(self._tooltip)
-
     def display_tooltip(self, *args):
+        self._display_pending = False
         if is_blocked_by_modal(self):
             return
         Window.add_widget(self._tooltip)
 
 
-class ToolTipTextInput(TextInput):
+class ToolTipTextInput(TooltipHoverMixin, TextInput):
     tooltip_txt = StringProperty("")
     tooltip_cls = ObjectProperty(Tooltip)
     tooltip_image = StringProperty("")
@@ -297,7 +439,7 @@ class ToolTipTextInput(TextInput):
     tooltip_image_size = ObjectProperty(None, allownone=True)
 
     def __init__(self, **kwargs):
-        self._tooltip = None
+        self._init_tooltip_hover()
         super().__init__(**kwargs)
         # On iOS, tooltips are not supported, so we disable them
         if sys.platform == "ios":
@@ -307,7 +449,7 @@ class ToolTipTextInput(TextInput):
         fbind("tooltip_txt", self._update_tooltip)
         fbind("tooltip_image", self._update_image)
         fbind("tooltip_image_size", self._update_image_size)
-        Window.bind(mouse_pos=self.on_mouse_pos)
+        self._bind_tooltip_hover()
         self.bind(on_release=self.close_tooltip)
         self._build_tooltip()
 
@@ -383,30 +525,7 @@ class ToolTipTextInput(TextInput):
         self._tooltip.canvas.ask_update()  # Force UI refresh
         self._tooltip.ids.tooltip_label.texture_update()
 
-    def on_mouse_pos(self, *args):
-        if not self.show_tooltips:
-            self.close_tooltip()
-            return
-
-        if not self.get_root_window():
-            self.close_tooltip()
-            return
-
-        if not self.tooltip_txt and not self.tooltip_image:
-            self.close_tooltip()
-            return
-
-        if self.disabled:
-            self.close_tooltip()
-            return
-
-        if is_blocked_by_modal(self):
-            self.close_tooltip()
-            return
-
-        pos = args[1]
-        tooltip_width, tooltip_height = self._tooltip.size
-        window_width, window_height = Window.size
+    def _layout_tooltip_at(self, pos):
         tooltip_label = self._tooltip.ids.tooltip_label
         tooltip_image = self._tooltip.ids.tooltip_image
 
@@ -420,6 +539,7 @@ class ToolTipTextInput(TextInput):
         tooltip_width = max(text_width, image_width, TOOLTIP_MIN_WIDTH if self.tooltip_txt else 0)
         tooltip_height = tooltip_label.texture_size[1] + tooltip_image.height + tooltip_padding
         self._tooltip.size = (tooltip_width, tooltip_height)
+        window_width, window_height = Window.size
         x = pos[0]
         y = pos[1]
         if x + tooltip_width > window_width:
@@ -430,22 +550,14 @@ class ToolTipTextInput(TextInput):
             y = window_height - tooltip_height - 40
         self._tooltip.pos = (x, y)
 
-        Clock.unschedule(self.display_tooltip)
-        self.close_tooltip()
-        if self.collide_point(*self.to_widget(*pos)):
-            Clock.schedule_once(self.display_tooltip, self.tooltip_delay)
-
-    def close_tooltip(self, *args):
-        if self._tooltip:  # for memory leaks
-            Window.remove_widget(self._tooltip)
-
     def display_tooltip(self, *args):
+        self._display_pending = False
         if is_blocked_by_modal(self):
             return
         Window.add_widget(self._tooltip)
 
 
-class ToolTipButton(Button):
+class ToolTipButton(TooltipHoverMixin, Button):
     tooltip_txt = StringProperty("")
     tooltip_cls = ObjectProperty(Tooltip)
     tooltip_image = StringProperty("")
@@ -464,8 +576,7 @@ class ToolTipButton(Button):
     tooltip_markup = BooleanProperty(False)
 
     def __init__(self, **kwargs):
-        self._tooltip = None
-        self._hover_pos = None
+        self._init_tooltip_hover()
         super().__init__(**kwargs)
         # On iOS, tooltips are not supported, so we disable them
         if sys.platform == "ios":
@@ -478,9 +589,12 @@ class ToolTipButton(Button):
         fbind("tooltip_image_size", self._update_image_size)
         fbind("tooltip_horizontal", self._update_tooltip_layout)
         fbind("tooltip_markup", self._update_tooltip_markup)
-        Window.bind(mouse_pos=self.on_mouse_pos)
+        self._bind_tooltip_hover()
         self.bind(on_release=self.close_tooltip)
         self._build_tooltip()
+
+    def _tooltip_has_content(self) -> bool:
+        return bool(self.tooltip_txt or self._has_tooltip_image())
 
     def _build_tooltip(self, *largs):
         # Only build the tooltip if it hasn't been created yet
@@ -604,36 +718,6 @@ class ToolTipButton(Button):
         self._tooltip.canvas.ask_update()  # Force UI refresh
         self._tooltip.ids.tooltip_label.texture_update()
 
-    def on_mouse_pos(self, *args):
-        if not self.show_tooltips:
-            self.close_tooltip()
-            return
-
-        if not self.get_root_window():
-            self.close_tooltip()
-            return
-
-        if not self.tooltip_txt and not self._has_tooltip_image():
-            self.close_tooltip()
-            return
-
-        if self.disabled:
-            self.close_tooltip()
-            return
-
-        if is_blocked_by_modal(self):
-            self.close_tooltip()
-            return
-
-        pos = args[1]
-        self._layout_tooltip_at(pos)
-
-        Clock.unschedule(self.display_tooltip)
-        self.close_tooltip()
-        if self.collide_point(*self.to_widget(*pos)):
-            self._hover_pos = pos
-            Clock.schedule_once(self.display_tooltip, self.tooltip_delay)
-
     def _layout_tooltip_at(self, pos):
         """Size the tooltip box for its current content and place it near ``pos``."""
         window_width, window_height = Window.size
@@ -669,12 +753,8 @@ class ToolTipButton(Button):
             y = window_height - tooltip_height - 40
         self._tooltip.pos = (x, y)
 
-    def close_tooltip(self, *args):
-        Clock.unschedule(self.display_tooltip)
-        if self._tooltip:  # for memory leaks
-            Window.remove_widget(self._tooltip)
-
     def display_tooltip(self, *args):
+        self._display_pending = False
         # Rasterizing is expensive, so it waits until the hover delay has
         # elapsed rather than running on every mouse move across the widget.
         # The box then has to be re-measured around the new image.
@@ -685,7 +765,7 @@ class ToolTipButton(Button):
         Window.add_widget(self._tooltip)
 
 
-class ToolTipDropDown(DropDown):
+class ToolTipDropDown(TooltipHoverMixin, DropDown):
     tooltip_txt = StringProperty("")
     tooltip_cls = ObjectProperty(Tooltip)
     tooltip_image = StringProperty("")
@@ -694,7 +774,7 @@ class ToolTipDropDown(DropDown):
     tooltip_image_size = ObjectProperty(None, allownone=True)
 
     def __init__(self, **kwargs):
-        self._tooltip = None
+        self._init_tooltip_hover()
         super().__init__(**kwargs)
         # On iOS, tooltips are not supported, so we disable them
         if sys.platform == "ios":
@@ -704,7 +784,7 @@ class ToolTipDropDown(DropDown):
         fbind("tooltip_txt", self._update_tooltip)
         fbind("tooltip_image", self._update_image)
         fbind("tooltip_image_size", self._update_image_size)
-        Window.bind(mouse_pos=self.on_mouse_pos)
+        self._bind_tooltip_hover()
         self.bind(on_release=self.close_tooltip)
         self._build_tooltip()
 
@@ -776,30 +856,7 @@ class ToolTipDropDown(DropDown):
         self._tooltip.canvas.ask_update()  # Force UI refresh
         self._tooltip.ids.tooltip_label.texture_update()
 
-    def on_mouse_pos(self, *args):
-        if not self.show_tooltips:
-            self.close_tooltip()
-            return
-
-        if not self.get_root_window():
-            self.close_tooltip()
-            return
-
-        if not self.tooltip_txt and not self.tooltip_image:
-            self.close_tooltip()
-            return
-
-        if self.disabled:
-            self.close_tooltip()
-            return
-
-        if is_blocked_by_modal(self):
-            self.close_tooltip()
-            return
-
-        pos = args[1]
-        tooltip_width, tooltip_height = self._tooltip.size
-        window_width, window_height = Window.size
+    def _layout_tooltip_at(self, pos):
         tooltip_label = self._tooltip.ids.tooltip_label
         tooltip_image = self._tooltip.ids.tooltip_image
 
@@ -813,6 +870,7 @@ class ToolTipDropDown(DropDown):
         tooltip_width = max(text_width, image_width, TOOLTIP_MIN_WIDTH if self.tooltip_txt else 0)
         tooltip_height = tooltip_label.texture_size[1] + tooltip_image.height + tooltip_padding
         self._tooltip.size = (tooltip_width, tooltip_height)
+        window_width, window_height = Window.size
         x = pos[0]
         y = pos[1]
         if x + tooltip_width > window_width:
@@ -823,22 +881,14 @@ class ToolTipDropDown(DropDown):
             y = window_height - tooltip_height - 40
         self._tooltip.pos = (x, y)
 
-        Clock.unschedule(self.display_tooltip)
-        self.close_tooltip()
-        if self.collide_point(*self.to_widget(*pos)):
-            Clock.schedule_once(self.display_tooltip, self.tooltip_delay)
-
-    def close_tooltip(self, *args):
-        if self._tooltip:  # for memory leaks
-            Window.remove_widget(self._tooltip)
-
     def display_tooltip(self, *args):
+        self._display_pending = False
         if is_blocked_by_modal(self):
             return
         Window.add_widget(self._tooltip)
 
 
-class ToolTipLabel(Label):
+class ToolTipLabel(TooltipHoverMixin, Label):
     tooltip_txt = StringProperty("")
     tooltip_cls = ObjectProperty(Tooltip)
     tooltip_image = StringProperty("")
@@ -847,7 +897,7 @@ class ToolTipLabel(Label):
     tooltip_image_size = ObjectProperty(None, allownone=True)
 
     def __init__(self, **kwargs):
-        self._tooltip = None
+        self._init_tooltip_hover()
         super().__init__(**kwargs)
         # On iOS, tooltips are not supported, so we disable them
         if sys.platform == "ios":
@@ -857,7 +907,7 @@ class ToolTipLabel(Label):
         fbind("tooltip_txt", self._update_tooltip)
         fbind("tooltip_image", self._update_image)
         fbind("tooltip_image_size", self._update_image_size)
-        Window.bind(mouse_pos=self.on_mouse_pos)
+        self._bind_tooltip_hover()
         if "on_release" in self.events():
             self.bind(on_release=self.close_tooltip)
         self._build_tooltip()
@@ -947,35 +997,6 @@ class ToolTipLabel(Label):
         self._tooltip.canvas.ask_update()
         tooltip_label.texture_update()
 
-    def on_mouse_pos(self, *args):
-        if not self.show_tooltips:
-            self.close_tooltip()
-            return
-
-        if not self.get_root_window():
-            self.close_tooltip()
-            return
-
-        if not self.tooltip_txt and not self.tooltip_image:
-            self.close_tooltip()
-            return
-
-        if self.disabled:
-            self.close_tooltip()
-            return
-
-        if is_blocked_by_modal(self):
-            self.close_tooltip()
-            return
-
-        pos = args[1]
-        self._layout_tooltip_at(pos)
-
-        Clock.unschedule(self.display_tooltip)
-        self.close_tooltip()
-        if self.collide_point(*self.to_widget(*pos)):
-            Clock.schedule_once(self.display_tooltip, self.tooltip_delay)
-
     def _layout_tooltip_at(self, pos):
         """Size the tooltip box for its current content and place it near ``pos``."""
         window_width, window_height = Window.size
@@ -1008,11 +1029,8 @@ class ToolTipLabel(Label):
             y = window_height - tooltip_height - 40
         self._tooltip.pos = (x, y)
 
-    def close_tooltip(self, *args):
-        if self._tooltip:  # for memory leaks
-            Window.remove_widget(self._tooltip)
-
     def display_tooltip(self, *args):
+        self._display_pending = False
         if is_blocked_by_modal(self):
             return
         Window.add_widget(self._tooltip)

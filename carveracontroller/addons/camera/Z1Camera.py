@@ -7,9 +7,9 @@ sends ``start_stream``, one whole JPEG per binary message. The stream is fixed
 at 640x480 by that firmware and exposes no sensor controls, which is why
 ``CameraView`` grades frames on the host instead.
 
-Frames are read on a worker thread; callbacks are dispatched on the Kivy main
-thread. A dropped socket does not end the session: the worker reconnects until
-``stop`` closes it.
+Frames are read and JPEG-decoded on a worker thread; callbacks are dispatched
+on the Kivy main thread. A dropped socket does not end the session: the worker
+reconnects until ``stop`` closes it.
 """
 
 import json
@@ -17,8 +17,10 @@ import logging
 import socket
 import threading
 import urllib.request
+from io import BytesIO
 
 from kivy.clock import Clock
+from PIL import Image
 
 from carveracontroller.addons.camera.websocket import (
     OP_BINARY,
@@ -72,6 +74,17 @@ RESOLUTION_CHOICES = tuple(RESOLUTION_LABELS[value] for value, _size in RESOLUTI
 logger = logging.getLogger(__name__)
 
 
+def decode_camera_jpeg(jpeg: bytes) -> tuple[int, int, bytes]:
+    """Decode one camera JPEG to RGB pixels.
+
+    Safe to call off the main thread. Texture upload stays on the UI thread.
+    """
+    with Image.open(BytesIO(jpeg)) as image:
+        rgb = image.convert("RGB")
+        width, height = rgb.size
+        return width, height, rgb.tobytes()
+
+
 class CameraStreamClosed(Exception):
     """The camera ended the stream in an orderly way."""
 
@@ -116,10 +129,10 @@ def set_resolution(host, value):
 class Z1Camera:
     """Owns the reader thread for one camera session.
 
-    ``on_frame`` receives complete JPEG bytes and ``on_streaming`` the current
-    streaming state. ``on_reconnecting`` is true from a dropped socket until the
-    next frame arrives. The session stays live across those drops so the panel
-    can stay open; ``stop`` is what ends it.
+    ``on_frame`` receives a decoded ``(width, height, rgb_pixels)`` frame and
+    ``on_streaming`` the current streaming state. ``on_reconnecting`` is true
+    from a dropped socket until the next frame arrives. The session stays live
+    across those drops so the panel can stay open; ``stop`` is what ends it.
     """
 
     def __init__(self, on_frame, on_streaming, on_reconnecting):
@@ -238,21 +251,26 @@ class Z1Camera:
         self._notify(self._on_reconnecting, reconnecting)
 
     def _show_frame(self, jpeg):
-        """Hand the newest frame to the UI, replacing any not drawn yet.
+        """Decode on the reader thread and hand the newest frame to the UI.
 
-        Decoding happens on the main thread, so a host that cannot keep up with
-        the camera has to drop frames instead of queueing them: only one update
-        is ever scheduled, and it always draws the latest frame.
+        A host that cannot keep up with the camera drops frames instead of
+        queueing them: only one update is ever scheduled, and it always draws
+        the latest decoded frame.
         """
-        self._latest_frame = jpeg
+        try:
+            frame = decode_camera_jpeg(jpeg)
+        except Exception as exc:
+            logger.warning("Camera frame decode failed: %s", exc)
+            return
+        self._latest_frame = frame
         if self._frame_update is None:
             self._frame_update = Clock.schedule_once(self._draw_latest_frame, 0)
 
     def _draw_latest_frame(self, _dt):
         self._frame_update = None
-        jpeg, self._latest_frame = self._latest_frame, None
-        if jpeg is not None:
-            self._on_frame(jpeg)
+        frame, self._latest_frame = self._latest_frame, None
+        if frame is not None:
+            self._on_frame(frame)
 
     def _notify(self, callback, value):
         Clock.schedule_once(lambda _dt: callback(value), 0)

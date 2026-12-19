@@ -2455,8 +2455,22 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind_intellisense_hover()
+        self.size_hint_y = None
+        self.shorten = False
+        self.bind(width=self._sync_wrap_width, texture_size=self._sync_wrapped_height)
+        self._sync_wrap_width()
+
+    def _sync_wrap_width(self, *_args):
+        self.text_size = (self.width, None)
+
+    def _sync_wrapped_height(self, *_args):
+        height = max(code_list_row_min_height(), self.texture_size[1])
+        if self.height != height:
+            self.height = height
+        store_code_list_row_height(self, height)
 
     def refresh_view_attrs(self, rv, index, data):
+        self._recycle_view = rv
         self.intellisense_on_recycle()
         result = super().refresh_view_attrs(rv, index, data)
         plain = data.get("text") or ""
@@ -2470,6 +2484,7 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
         display = highlighted or plain
         if self.text != display:
             self.text = display
+        self._sync_wrapped_height()
         return result
 
     def apply_selection(self, rv, index, is_selected):
@@ -2482,6 +2497,33 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
 
 
 Factory.register("Row", cls=Row)
+
+
+def code_list_row_min_height():
+    """Minimum height for a G-code or MDI history row."""
+    return dp(20)
+
+
+def store_code_list_row_height(row, height):
+    """Keep the recycle-view layout in sync with a wrapped row's height."""
+    rv = getattr(row, "_recycle_view", None)
+    index = getattr(row, "index", None)
+    if rv is None or index is None:
+        return
+    data = getattr(rv, "data", None)
+    if data is None or index < 0 or index >= len(data):
+        return
+    item = data[index]
+    if item.get("height") != height:
+        item["height"] = height
+
+
+def reflow_code_list_rows(rv, *_args):
+    """Drop cached wrap heights after the list width changes."""
+    if rv is None or not getattr(rv, "data", None):
+        return
+    Clock.unschedule(rv._apply_code_list_reflow)
+    Clock.schedule_once(rv._apply_code_list_reflow, 0)
 
 
 class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
@@ -2502,8 +2544,38 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind_intellisense_hover()
+        self.size_hint_y = None
+        self.bind(height=self._store_wrapped_height)
+
+    def on_kv_post(self, _base_widget):
+        label = self._code_label()
+        if label is not None:
+            label.shorten = False
+            label.bind(width=self._sync_code_label_wrap, texture_size=self._sync_wrapped_height)
+            self._sync_code_label_wrap()
+            self._sync_wrapped_height()
+
+    def _sync_code_label_wrap(self, *_args):
+        label = self._code_label()
+        if label is not None:
+            label.text_size = (label.width, None)
+
+    def _code_label(self):
+        return self.ids.get("code_label") if getattr(self, "ids", None) else None
+
+    def _sync_wrapped_height(self, *_args):
+        label = self._code_label()
+        texture_height = label.texture_size[1] if label is not None else 0
+        height = max(code_list_row_min_height(), texture_height)
+        if self.height != height:
+            self.height = height
+        store_code_list_row_height(self, height)
+
+    def _store_wrapped_height(self, _instance, height):
+        store_code_list_row_height(self, height)
 
     def refresh_view_attrs(self, rv, index, data):
+        self._recycle_view = rv
         self.index = index
         self.intellisense_on_recycle()
         # Unbind previous resume-line updates when recycled
@@ -2517,6 +2589,9 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
                     cp.cbx_startline.unbind_uid("active", self._resume_bind_uids[1])
             self._resume_bind_uids = None
         super().refresh_view_attrs(rv, index, data)
+        # Markup is only needed for rows the recycle view actually shows.
+        self.highlighted_text = self._markup_for_visible_line(data.get("text") or "")
+        self._sync_wrapped_height()
         self._update_is_resume_line()
         # Bind so flag updates when user changes resume line in popup
         app = App.get_running_app()
@@ -2528,6 +2603,13 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
             if hasattr(cp, "cbx_startline") and cp.cbx_startline:
                 cbx_uid = cp.cbx_startline.fbind("active", self._update_is_resume_line)
         self._resume_bind_uids = [txt_uid, cbx_uid]
+
+    def _markup_for_visible_line(self, plain):
+        """Highlight or escape one visible G-code row."""
+        session = widget_session(self)
+        if getattr(session, "gcode_highlight_enabled", False):
+            return highlight_gcode_line(plain, gcode_syntax_colors(get_theme()))
+        return escape_gcode_markup(plain)
 
     def _update_is_resume_line(self, *args):
         app = App.get_running_app()
@@ -2657,6 +2739,24 @@ class GCodeRV(RecycleView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind(scroll_y=self._on_intel_scroll)
+        self.bind(width=self._reflow_wrapped_rows)
+
+    def _reflow_wrapped_rows(self, *_args):
+        reflow_code_list_rows(self)
+
+    def _apply_code_list_reflow(self, _dt):
+        if not self.data:
+            return
+        rows = []
+        changed = False
+        for item in self.data:
+            row = dict(item)
+            if "height" in row:
+                row.pop("height")
+                changed = True
+            rows.append(row)
+        if changed:
+            self.data = rows
 
     def _on_intel_scroll(self, *_args):
         hide_gcode_explain()
@@ -2705,6 +2805,24 @@ class ManualRV(RecycleView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bind(scroll_y=self._on_intel_scroll)
+        self.bind(width=self._reflow_wrapped_rows)
+
+    def _reflow_wrapped_rows(self, *_args):
+        reflow_code_list_rows(self)
+
+    def _apply_code_list_reflow(self, _dt):
+        if not self.data:
+            return
+        rows = []
+        changed = False
+        for item in self.data:
+            row = dict(item)
+            if "height" in row:
+                row.pop("height")
+                changed = True
+            rows.append(row)
+        if changed:
+            self.data = rows
 
     def _on_intel_scroll(self, *_args):
         hide_gcode_explain()
@@ -7928,7 +8046,6 @@ class MachineSession(RelativeLayout):
     def _init_graph_chart(self):
         fs = dp(8) * 1.2
         fig, ax1 = plt.subplots(1, 1)
-        fig.set_tight_layout({"pad": 0.4})
         ax2 = ax1.twinx()
 
         (self._graph_line1,) = ax1.plot([], [], linewidth=1.5)
@@ -7952,7 +8069,9 @@ class MachineSession(RelativeLayout):
         # them. The hover chip is moved onto the overlay; leaving it in the plot's
         # BoxLayout would steal width from the chart.
         self.graph_chart.auto_cursor = True
+        self.graph_chart._freeze_layout_after_draw = True
         self.graph_chart.figure = fig
+        self.graph_chart.request_layout()
         self.graph_chart.xmin = -self.graph_time_range
         self.graph_chart.xmax = 0
         self._attach_graph_hover()
@@ -7997,6 +8116,7 @@ class MachineSession(RelativeLayout):
                 child.text_color = text
             self._apply_graph_hover_line_color(hover, tuple(theme.graph_cursor))
         self._style_graph_axes()
+        self.graph_chart.request_layout()
         self._render_graph_chart()
 
     def _style_graph_axes(self):
@@ -8041,6 +8161,7 @@ class MachineSession(RelativeLayout):
         self._graph_samples = self._make_graph_samples(self._graph_samples if keep_samples else None)
         if self.graph_chart is not None:
             self.graph_chart.xmin = -self.graph_time_range
+            self.graph_chart.request_layout()
         clock = getattr(self, "_graph_clock", None)
         if clock is not None:
             clock.cancel()
@@ -8057,6 +8178,7 @@ class MachineSession(RelativeLayout):
         self._persist_graph_options()
         self._sync_graph_hover_labels()
         self._style_graph_axes()
+        self.graph_chart.request_layout()
         self._render_graph_chart()
 
     def _sync_graph_hover_labels(self):
@@ -8217,8 +8339,7 @@ class MachineSession(RelativeLayout):
         self.graph_chart.xmin = -self.graph_time_range
         self._render_graph_line(self._graph_line1, self.graph_line1_metric, times, "ymin", "ymax")
         self._render_graph_line(self._graph_line2, self.graph_line2_metric, times, "ymin2", "ymax2")
-        self.graph_chart.home()
-        self.graph_chart.refresh_hover()
+        self.graph_chart.draw_series()
 
     def save_monitoring_graph(self):
         """Ask for a folder, then write the current chart image and a CSV of samples."""
@@ -10479,9 +10600,9 @@ class MachineSession(RelativeLayout):
         threading.Thread(target=set_resolution, args=(host, value), daemon=True).start()
 
     # -----------------------------------------------------------------------
-    def _show_camera_frame(self, jpeg):
+    def _show_camera_frame(self, frame):
         camera_view = self.ids.camera_view
-        camera_view.show_frame(jpeg)
+        camera_view.show_frame(frame)
         # The machine cannot be asked what resolution it is on, so the frames
         # themselves are what keeps the picker honest.
         texture = camera_view.texture
@@ -10574,7 +10695,6 @@ class MachineSession(RelativeLayout):
 
     # ------------------------------------------------------------------------
     def load_page(self, page_no, *args):
-        app = App.get_running_app()
         self.loading_page = True
         if page_no == -1:
             page_no = 1 if self.curr_page == 1 else self.curr_page - 1
@@ -10582,30 +10702,20 @@ class MachineSession(RelativeLayout):
             page_no = self.curr_page + 1
         if page_no > self.total_pages:
             page_no = self.total_pages
-        self.gcode_rv.data = []
-        hl_enabled = getattr(self, "gcode_highlight_enabled", False)
-        hl_colors = gcode_syntax_colors(get_theme()) if hl_enabled else None
-        line_no = (page_no - 1) * MAX_LOAD_LINES + 1
-        for line in self.lines[(page_no - 1) * MAX_LOAD_LINES : MAX_LOAD_LINES * page_no]:
-            line_txt = line.rstrip("\r\n")
-            plain = line_txt.strip()
-            if hl_enabled:
-                hl = highlight_gcode_line(plain, hl_colors)
-            else:
-                hl = escape_gcode_markup(plain)
-            try:
-                self.gcode_rv.data.append(
-                    {
-                        "line_no": line_no,
-                        "text": plain,
-                        "highlighted_text": hl,
-                        "color": list(get_theme().text_secondary),
-                    }
-                )
-            except IndexError:
-                logger.error("Tried to write to recycle view data at same time as reading, ignore (indexError)")
-            line_no = line_no + 1
-        self.gcode_rv.data_length = len(self.gcode_rv.data)
+        row_color = list(get_theme().text_secondary)
+        start = (page_no - 1) * MAX_LOAD_LINES
+        rows = []
+        for offset, line in enumerate(self.lines[start : start + MAX_LOAD_LINES]):
+            rows.append(
+                {
+                    "line_no": start + offset + 1,
+                    "text": line.rstrip("\r\n").strip(),
+                    "color": list(row_color),
+                }
+            )
+        # One assignment: RecycleView refreshes once instead of after every append.
+        self.gcode_rv.data = rows
+        self.gcode_rv.data_length = len(rows)
         self.curr_page = page_no
         self.loading_page = False
 
