@@ -2495,6 +2495,8 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
                     cp.cbx_startline.unbind_uid("active", self._resume_bind_uids[1])
             self._resume_bind_uids = None
         super().refresh_view_attrs(rv, index, data)
+        # Markup is only needed for rows the recycle view actually shows.
+        self.highlighted_text = self._markup_for_visible_line(data.get("text") or "")
         self._update_is_resume_line()
         # Bind so flag updates when user changes resume line in popup
         app = App.get_running_app()
@@ -2506,6 +2508,14 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
             if hasattr(cp, "cbx_startline") and cp.cbx_startline:
                 cbx_uid = cp.cbx_startline.fbind("active", self._update_is_resume_line)
         self._resume_bind_uids = [txt_uid, cbx_uid]
+
+    def _markup_for_visible_line(self, plain):
+        """Highlight or escape one visible G-code row."""
+        app = App.get_running_app()
+        root = getattr(app, "root", None) if app is not None else None
+        if getattr(root, "gcode_highlight_enabled", False):
+            return highlight_gcode_line(plain, gcode_syntax_colors(get_theme()))
+        return escape_gcode_markup(plain)
 
     def _update_is_resume_line(self, *args):
         app = App.get_running_app()
@@ -10290,30 +10300,20 @@ class Makera(RelativeLayout):
             page_no = app.curr_page + 1
         if page_no > app.total_pages:
             page_no = app.total_pages
-        self.gcode_rv.data = []
-        hl_enabled = getattr(self, "gcode_highlight_enabled", False)
-        hl_colors = gcode_syntax_colors(get_theme()) if hl_enabled else None
-        line_no = (page_no - 1) * MAX_LOAD_LINES + 1
-        for line in self.lines[(page_no - 1) * MAX_LOAD_LINES : MAX_LOAD_LINES * page_no]:
-            line_txt = line.rstrip("\r\n")
-            plain = line_txt.strip()
-            if hl_enabled:
-                hl = highlight_gcode_line(plain, hl_colors)
-            else:
-                hl = escape_gcode_markup(plain)
-            try:
-                self.gcode_rv.data.append(
-                    {
-                        "line_no": line_no,
-                        "text": plain,
-                        "highlighted_text": hl,
-                        "color": list(get_theme().text_secondary),
-                    }
-                )
-            except IndexError:
-                logger.error("Tried to write to recycle view data at same time as reading, ignore (indexError)")
-            line_no = line_no + 1
-        self.gcode_rv.data_length = len(self.gcode_rv.data)
+        row_color = list(get_theme().text_secondary)
+        start = (page_no - 1) * MAX_LOAD_LINES
+        rows = []
+        for offset, line in enumerate(self.lines[start : start + MAX_LOAD_LINES]):
+            rows.append(
+                {
+                    "line_no": start + offset + 1,
+                    "text": line.rstrip("\r\n").strip(),
+                    "color": list(row_color),
+                }
+            )
+        # One assignment: RecycleView refreshes once instead of after every append.
+        self.gcode_rv.data = rows
+        self.gcode_rv.data_length = len(rows)
         app.curr_page = page_no
         app.loading_page = False
 
