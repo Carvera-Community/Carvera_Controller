@@ -23,8 +23,9 @@ from carveracontroller.connections import (
     tab_bar_visible,
     widget_session,
 )
-from carveracontroller.Controller import Controller
+from carveracontroller.Controller import NOT_CONNECTED, Controller
 from carveracontroller.main import LightProperty, MachineSession, settings_bool_keys
+from carveracontroller.ui.theme import machine_state_color
 
 _ROOT_CONFIG = Path(__file__).resolve().parents[2] / "carveracontroller" / "controller_config.json"
 
@@ -107,6 +108,32 @@ def test_session_is_connected_for_a_live_link_or_an_attempt():
     assert session_is_connected(live) is True
     opening = SimpleNamespace(controller=SimpleNamespace(stream=None, _connecting=True), _usb_connect_in_progress=False)
     assert session_is_connected(opening) is True
+
+
+def test_failed_wifi_connect_restores_the_status_readout():
+    """A refused connection must not leave the tab stuck on the "Connecting" overlay.
+
+    The overlay lives outside the state machine, so a failed attempt (which never
+    changes CNC.vars["state"]) has to clear it explicitly or it lingers forever.
+    """
+    session = MachineSession.__new__(MachineSession)
+    session._cnc_vars = {"state": NOT_CONNECTED}
+    readout = SimpleNamespace(main_text="Connecting", color=[1.0, 1.0, 1.0, 1.0])
+    session.status_data_view = readout
+    session._wifi_connect_in_progress = True
+    session.progress_popup = SimpleNamespace(_is_open=False, dismiss=lambda: None)
+    session.controller = SimpleNamespace(connection_address="")
+    session.show_message_popup = lambda *_args, **_kwargs: None
+    session.updateStatus = lambda *_args, **_kwargs: None
+    session.status_drop_down = SimpleNamespace(select=lambda _value: None)
+
+    session._finish_wifi_open(False, "Connection refused", "192.168.1.31:2223")
+
+    assert session._wifi_connect_in_progress is False
+    assert session.controller.connection_address == "192.168.1.31:2223"
+    assert readout.main_text == NOT_CONNECTED
+    assert readout.color == machine_state_color(NOT_CONNECTED)
+    assert session._cnc_vars["color"] == machine_state_color(NOT_CONNECTED)
 
 
 def test_cnc_vars_are_private_to_each_connection():

@@ -9291,8 +9291,24 @@ class MachineSession(RelativeLayout):
             self.controller.connection_address = address
             if error_message:
                 self.show_message_popup(error_message, False)
+            self._clear_connecting_overlay()
         self.updateStatus()
         self.status_drop_down.select("")
+
+    def _clear_connecting_overlay(self):
+        """Restore the status readout after a connect attempt that brought no link up.
+
+        The "Connecting" text is a temporary overlay outside the state machine. A
+        failed attempt leaves CNC.vars["state"] at NOT_CONNECTED, so the state
+        change guard in _update_status_body never rewrites the readout and the
+        overlay would otherwise linger on the tab forever.
+        """
+        with use_session_vars(getattr(self, "_cnc_vars", None)):
+            if getattr(self, "status_data_view", None) is not None:
+                state = CNC.vars["state"]
+                self.status_data_view.main_text = state
+                CNC.vars["color"] = machine_state_color(state)
+                self.status_data_view.color = CNC.vars["color"]
 
     # -----------------------------------------------------------------------
     def connWIFI(self, ssid):
