@@ -432,42 +432,48 @@
                                     on_active:
                                         if self.set_flag: self.set_flag = False
                                         else: widget_session(self).update_control('timelapse_record', self.active)
-                    CoordSetupCard:
-                        id: origin_card
-                        title_text: tr._(" Work Origin")
-                        dot_rgba: app.theme.wcs_color(root.start_wcs, app.theme.revision)
-                        show_checkbox: False
-                        checkbox_locked: True
-                        show_summary: True
-                        show_config: True
                     BoxLayout:
-                        id: rotation_warning_row
+                        id: origin_section
                         orientation: 'vertical'
                         size_hint_y: None
-                        height: (rotation_warning_label.texture_size[1] + dp(44)) if root.rotation_warning else 0
-                        opacity: 1 if root.rotation_warning else 0
-                        disabled: not root.rotation_warning
-                        padding: dp(8), dp(4)
-                        spacing: dp(4)
-                        Label:
-                            id: rotation_warning_label
-                            text: root.rotation_warning
-                            text_size: self.width, None
-                            size_hint_y: None
-                            height: self.texture_size[1]
-                            halign: 'left'
-                            font_size: dp(13)
-                            color: app.theme.warning_text
+                        height: self.minimum_height
+                        spacing: dp(8) if root.rotation_warning else 0
+                        CoordSetupCard:
+                            id: origin_card
+                            title_text: tr._(" Work Origin")
+                            dot_rgba: app.theme.wcs_color(root.start_wcs, app.theme.revision)
+                            show_checkbox: False
+                            checkbox_locked: True
+                            show_summary: True
+                            show_config: True
                         BoxLayout:
+                            id: rotation_warning_row
+                            orientation: 'vertical'
                             size_hint_y: None
-                            height: dp(28)
-                            Widget:
-                            Button:
-                                text: tr._("Clear rotation")
+                            height: (rotation_warning_label.texture_size[1] + dp(44)) if root.rotation_warning else 0
+                            opacity: 1 if root.rotation_warning else 0
+                            disabled: not root.rotation_warning
+                            padding: dp(8), dp(4)
+                            spacing: dp(4)
+                            Label:
+                                id: rotation_warning_label
+                                text: root.rotation_warning
+                                text_size: self.width, None
+                                size_hint_y: None
+                                height: self.texture_size[1]
+                                halign: 'left'
                                 font_size: dp(13)
-                                size_hint_x: None
-                                width: dp(120)
-                                on_release: root.clear_start_wcs_rotation()
+                                color: app.theme.warning_text
+                            BoxLayout:
+                                size_hint_y: None
+                                height: dp(28)
+                                Widget:
+                                Button:
+                                    text: tr._("Clear rotation")
+                                    font_size: dp(13)
+                                    size_hint_x: None
+                                    width: dp(120)
+                                    on_release: root.clear_start_wcs_rotation()
                     CoordSetupCard:
                         id: margin_card
                         title_text: tr._(' Scan Margin')
