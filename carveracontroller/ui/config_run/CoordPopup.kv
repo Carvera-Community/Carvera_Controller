@@ -9,6 +9,7 @@
     summary_label: _summary
     config_button: _config
     line_input: _line
+    wcs_legend: _wcs_legend
     size_hint_y: None
     height: 0 if self.collapsed else self.minimum_height
     padding: dp(12), dp(10)
@@ -28,7 +29,7 @@
         spacing: dp(8)
         AnchorLayout:
             size_hint_x: None
-            width: dp(16)
+            width: dp(16) if root.show_dot or root.icon else 0
             anchor_x: 'center'
             anchor_y: 'center'
             canvas:
@@ -80,6 +81,12 @@
         color: app.theme.text_muted if self.disabled else app.theme.text_secondary
         disabled: root.summary_blocked or (root.show_checkbox and not _cbx.active)
         shorten: False
+    WcsDotLegend:
+        id: _wcs_legend
+        size_hint_y: None
+        height: self.minimum_height if root.show_wcs_legend and self.names else 0
+        opacity: 1 if root.show_wcs_legend and self.names else 0
+        padding: 0, dp(4), 0, 0
     BoxLayout:
         size_hint_y: None
         height: dp(34) if root.show_config else 0
@@ -446,7 +453,8 @@
                             checkbox_locked: True
                             show_summary: True
                             show_config: True
-                        BoxLayout:
+                            show_wcs_legend: True
+                        TouchThroughBox:
                             id: rotation_warning_row
                             orientation: 'vertical'
                             size_hint_y: None
@@ -460,19 +468,19 @@
                                 text: root.rotation_warning
                                 text_size: self.width, None
                                 size_hint_y: None
-                                height: self.texture_size[1]
+                                height: self.texture_size[1] if root.rotation_warning else 0
                                 halign: 'left'
                                 font_size: dp(13)
                                 color: app.theme.warning_text
                             BoxLayout:
                                 size_hint_y: None
-                                height: dp(28)
+                                height: dp(28) if root.rotation_warning else 0
                                 Widget:
                                 Button:
                                     text: tr._("Clear rotation")
                                     font_size: dp(13)
-                                    size_hint_x: None
-                                    width: dp(120)
+                                    size_hint: None, None
+                                    size: (dp(120), dp(28)) if root.rotation_warning else (0, 0)
                                     on_release: root.clear_start_wcs_rotation()
                     CoordSetupCard:
                         id: margin_card

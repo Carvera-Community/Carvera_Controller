@@ -236,7 +236,6 @@ class LightProperty(BooleanProperty):
 import webbrowser
 from functools import partial
 
-from kivy.core.text import Label as CoreLabel
 from kivy.core.window import Window
 from kivy.resources import resource_add_path
 
@@ -2094,6 +2093,51 @@ class WiFiButton(BoxLayout, ToolTipButton):
     connected = BooleanProperty(False)
 
 
+ORIGIN_DOT_CYCLE_SECONDS = 1.0
+
+
+def origin_dots_overlap(first, second):
+    """True when two origin markers share any area."""
+    dx = first["x"] - second["x"]
+    dy = first["y"] - second["y"]
+    reach = first["radius"] + second["radius"]
+    return dx * dx + dy * dy <= reach * reach
+
+
+def overlapping_origin_groups(dots):
+    """Index groups of origin markers that overlap, including through a neighbour."""
+    parent = list(range(len(dots)))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for left in range(len(dots)):
+        for right in range(left + 1, len(dots)):
+            if origin_dots_overlap(dots[left], dots[right]):
+                root_left, root_right = find(left), find(right)
+                if root_left != root_right:
+                    parent[root_right] = root_left
+    groups = {}
+    for index in range(len(dots)):
+        groups.setdefault(find(index), []).append(index)
+    return [group for group in groups.values() if len(group) > 1]
+
+
+def origin_dot_draw_order(dots, cycle):
+    """Paint order for origin markers. Overlapping groups cycle which one is on top."""
+    groups = overlapping_origin_groups(dots)
+    overlapping = {index for group in groups for index in group}
+    order = [index for index in range(len(dots)) if index not in overlapping]
+    for group in groups:
+        top = group[cycle % len(group)]
+        order.extend(index for index in group if index != top)
+        order.append(top)
+    return [dots[index] for index in order]
+
+
 class CNCWorkspace(Widget):
     config = {}
     bg_rect = ObjectProperty(None)
@@ -2110,6 +2154,8 @@ class CNCWorkspace(Widget):
         self.bind(size=self.on_resize, pos=self.on_resize)
         super().__init__(**kwargs)
         self.bg_rect = None
+        self._overlap_cycle = 0
+        self._overlap_clock = None
         self._stop_theme_watch = watch_theme(lambda _theme: self.draw())
 
     def on_resize(self, *args):
@@ -2143,11 +2189,13 @@ class CNCWorkspace(Widget):
         # Skip until the preview has a real size and load_config has run.
         # Screen x is not a signal: a centered dialog can sit near the left edge.
         if self.width < 2 or self.height < 2 or "origin" not in self.config:
+            self.stop_overlap_animation()
             return
         # the WCS come from the controller, which the session only has once the app is built
         session = getattr(App.get_running_app(), "session", None)
         controller = getattr(session, "controller", None)
         if controller is None:
+            self.stop_overlap_animation()
             return
         self.canvas.clear()
         zoom = self.width / CNC.vars["worksize_x"]
@@ -2278,9 +2326,6 @@ class CNCWorkspace(Widget):
                 )
                 PopMatrix()
 
-            # left, bottom, width, height, WCS, alpha, texture and leader start of each WCS label
-            placed_labels = []
-
             def wcs_color(name, alpha=1):
                 color = theme.wcs_color(name)
                 return (*color[:3], color[3] * alpha)
@@ -2289,6 +2334,8 @@ class CNCWorkspace(Widget):
             probe_area_wcs = None
             if plan is not None:
                 probe_area_wcs = _name if plan["follower"] is not None else plan["probe_wcs"]
+
+            origin_dots = []
 
             # every WCS the program moves in: its origin and the area of its feed moves
             def draw_wcs(name, extents, area_name=None, faint=False):
@@ -2322,40 +2369,14 @@ class CNCWorkspace(Widget):
                         ),
                     )
                     PopMatrix()
-                Color(*wcs_color(name, alpha))
-                radius = dp(9) if is_start else dp(6)
-                Ellipse(pos=(self.x + ox - radius, self.y + oy - radius), size=(2 * radius, 2 * radius))
-                label = CoreLabel(text=name + (" " + tr._("Start") if is_start else ""), font_size=dp(12))
-                label.refresh()
-                # the label with a dark backing, which keeps the name readable on the bed and on the
-                # areas, stacked above the labels it would cover
-                width, height = label.texture.size[0] + dp(4), label.texture.size[1] + dp(2)
-                left, bottom = self.x + ox + radius + dp(2), self.y + oy + dp(3)
-                moved = True
-                while moved:
-                    moved = False
-                    for other_left, other_bottom, other_width, other_height, *_rest in placed_labels:
-                        if (
-                            left < other_left + other_width
-                            and other_left < left + width
-                            and bottom < other_bottom + other_height
-                            and other_bottom < bottom + height
-                        ):
-                            bottom = other_bottom + other_height + dp(2)
-                            moved = True
-                # drawn after everything else, so no line covers it
-                stacked = bottom > self.y + oy + dp(3)
-                placed_labels.append(
-                    (
-                        left,
-                        bottom,
-                        width,
-                        height,
-                        name,
-                        alpha,
-                        label.texture,
-                        (self.x + ox, self.y + oy) if stacked else None,
-                    )
+                origin_dots.append(
+                    {
+                        "name": name,
+                        "x": self.x + ox,
+                        "y": self.y + oy,
+                        "radius": dp(6),
+                        "color": wcs_color(name, alpha),
+                    }
                 )
 
             # a WCS that gets its origin in the job is shown faint, without its area
@@ -2437,21 +2458,42 @@ class CNCWorkspace(Widget):
             if plan is not None:
                 draw_wcs(_name, plan["start_extents"], area_name=plan["follower"])
             else:
-                # also for rotary jobs and without a program: the origin with its label
+                # also for rotary jobs and without a program: the origin marker
                 draw_wcs(_name, dict(program_wcs).get(_name))
 
-            # the WCS labels on top, with a leader from the origin to each stacked one
-            for left, bottom, _width, _height, name, alpha, _texture, leader_from in placed_labels:
-                if leader_from is not None:
-                    Color(*wcs_color(name, alpha))
-                    Line(points=[*leader_from, left, bottom], width=1)
-            for left, bottom, width, height, name, alpha, texture, _leader_from in placed_labels:
-                Color(*theme.map_wcs_label_bg[:3], theme.map_wcs_label_bg[3] * alpha)
-                Rectangle(pos=(left, bottom), size=(width, height))
-                Color(*wcs_color(name, alpha))
-                Rectangle(texture=texture, pos=(left + dp(2), bottom + dp(1)), size=texture.size)
+            # overlapping origins hide each other, so cycle which of those dots is on top
+            overlap_groups = overlapping_origin_groups(origin_dots)
+            for dot in origin_dot_draw_order(origin_dots, self._overlap_cycle):
+                Color(*dot["color"])
+                radius = dot["radius"]
+                Ellipse(pos=(dot["x"] - radius, dot["y"] - radius), size=(2 * radius, 2 * radius))
+
             StencilUnUse()
             StencilPop()
+        self._sync_overlap_animation(bool(overlap_groups))
+
+    def _sync_overlap_animation(self, overlapping):
+        if overlapping:
+            if self.get_root_window() is None:
+                Clock.schedule_once(lambda *_: self.draw(), 0)
+                return
+            if self._overlap_clock is None:
+                self._overlap_clock = Clock.schedule_interval(self._advance_overlap_cycle, ORIGIN_DOT_CYCLE_SECONDS)
+            return
+        self.stop_overlap_animation()
+
+    def _advance_overlap_cycle(self, _dt):
+        if self.get_root_window() is None:
+            self.stop_overlap_animation()
+            return False
+        self._overlap_cycle += 1
+        self.draw()
+
+    def stop_overlap_animation(self):
+        if self._overlap_clock is not None:
+            self._overlap_clock.cancel()
+            self._overlap_clock = None
+        self._overlap_cycle = 0
 
     def on_draw(self, obj, value):
         self.draw()

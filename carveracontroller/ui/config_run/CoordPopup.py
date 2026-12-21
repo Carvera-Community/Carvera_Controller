@@ -14,10 +14,14 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.config import Config
 from kivy.core.window import Window
+from kivy.graphics import Color, Ellipse
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, ListProperty, ObjectProperty, StringProperty
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.label import Label
 from kivy.uix.modalview import ModalView
+from kivy.uix.stacklayout import StackLayout
+from kivy.uix.widget import Widget
 
 from carveracontroller.CNC import CNC
 from carveracontroller.config_store import config_write_many, config_write_one
@@ -33,6 +37,7 @@ from carveracontroller.ui.popups.set_position import (
     SetYPopup,
     SetZPopup,
 )
+from carveracontroller.ui.theme import get_theme, watch_theme
 from carveracontroller.Utils import digitize_v
 
 logger = logging.getLogger(__name__)
@@ -115,6 +120,71 @@ def feature_switch_card_height(padding, *row_heights):
     return padding[1] + padding[3] + total
 
 
+def wcs_legend_items(program_wcs, start_wcs, set_in_job, has_4axis):
+    """WCS used in the file, as (name, is_start, faint) for the Work Origin legend."""
+    if has_4axis:
+        return [(start_wcs, True, False)] if start_wcs else []
+    names = [name for name, _extents in program_wcs]
+    if start_wcs and start_wcs not in names:
+        names.insert(0, start_wcs)
+    faint = set_in_job or set()
+    return [(name, name == start_wcs, name in faint) for name in names]
+
+
+class WcsDotLegend(StackLayout):
+    """Coloured dots for the WCS a file uses, shown on the Work Origin card."""
+
+    names = ListProperty([])
+
+    def __init__(self, **kwargs):
+        super().__init__(orientation="lr-tb", spacing=dp(8), **kwargs)
+        self._items = []
+        self._stop_theme = watch_theme(lambda _theme: self._rebuild())
+
+    def set_items(self, items):
+        self._items = list(items)
+        self.names = [name for name, _is_start, _faint in self._items]
+        self._rebuild()
+
+    def _rebuild(self):
+        self.clear_widgets()
+        theme = get_theme()
+        for name, is_start, faint in self._items:
+            item = BoxLayout(
+                orientation="horizontal",
+                size_hint=(None, None),
+                height=dp(18),
+                spacing=dp(4),
+                opacity=0.35 if faint else 1,
+            )
+            radius = dp(5)
+            dot = Widget(size_hint=(None, None), size=(radius * 2, radius * 2), pos_hint={"center_y": 0.5})
+            color = theme.wcs_color(name)
+            with dot.canvas:
+                Color(*color)
+                ellipse = Ellipse(pos=dot.pos, size=dot.size)
+
+            def _sync_dot(widget, _value, instruction=ellipse):
+                instruction.pos = widget.pos
+                instruction.size = widget.size
+
+            dot.bind(pos=_sync_dot, size=_sync_dot)
+            label = Label(
+                text=name,
+                size_hint=(None, None),
+                font_size=dp(12),
+                bold=is_start,
+                color=theme.text_secondary,
+                pos_hint={"center_y": 0.5},
+            )
+            label.texture_update()
+            label.size = label.texture_size
+            item.width = dot.width + item.spacing + label.width
+            item.add_widget(dot)
+            item.add_widget(label)
+            self.add_widget(item)
+
+
 def _set_feature_row(row, visible):
     """Show or hide a toggle row.
 
@@ -143,6 +213,25 @@ def _set_feature_row(row, visible):
     clear_disabled(row)
 
 
+class TouchThroughBox(BoxLayout):
+    """A box that lets touches pass through while it is collapsed."""
+
+    def on_touch_down(self, touch):
+        if self.height <= 0:
+            return False
+        return super().on_touch_down(touch)
+
+    def on_touch_move(self, touch):
+        if self.height <= 0:
+            return False
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if self.height <= 0:
+            return False
+        return super().on_touch_up(touch)
+
+
 class HoverBox(BoxLayout):
     """A box that knows whether the mouse is over it."""
 
@@ -167,6 +256,7 @@ class CoordSetupCard(BoxLayout):
     show_summary = BooleanProperty(True)
     show_config = BooleanProperty(True)
     show_line_field = BooleanProperty(False)
+    show_wcs_legend = BooleanProperty(False)
     section_disabled = BooleanProperty(False)
     summary_blocked = BooleanProperty(False)
     config_blocked = BooleanProperty(False)
@@ -177,6 +267,7 @@ class CoordSetupCard(BoxLayout):
     summary_label = ObjectProperty(None, allownone=True)
     config_button = ObjectProperty(None, allownone=True)
     line_input = ObjectProperty(None, allownone=True)
+    wcs_legend = ObjectProperty(None, allownone=True)
 
     def toggle_checkbox(self):
         if not self.show_checkbox or self.checkbox is None:
@@ -349,6 +440,8 @@ class CoordPopup(ModalView):
 
     def on_dismiss(self):
         Window.unbind(size=self._on_window_size)
+        if self.cnc_workspace is not None:
+            self.cnc_workspace.stop_overlap_animation()
         return super().on_dismiss()
 
     def _on_window_size(self, *_args):
@@ -537,6 +630,7 @@ class CoordPopup(ModalView):
                 ) + tr._("from Anchor1")
         self.lb_origin.text = name + ": " + self.lb_origin.text
         self.start_wcs = name
+        self._refresh_wcs_legend()
         if app.session.has_4axis and abs(rotation) >= 0.001:
             self.rotation_warning = tr._(
                 "%s is rotated by %g°. Rotary jobs normally run unrotated; keep it only if the rotation was measured for the rotary axis."
@@ -550,6 +644,25 @@ class CoordPopup(ModalView):
         controller.wcsClearRotation(controller.startWCSOrigin()[0])
         controller.viewWCS()  # the shown rotation of another WCS comes from "get wcs"
         Clock.schedule_once(lambda *_: self.load_origin_label(), 1)
+
+    def _refresh_wcs_legend(self):
+        card = self.ids.origin_card if "origin_card" in self.ids else None
+        legend = None if card is None else card.wcs_legend
+        if legend is None:
+            return
+        app = App.get_running_app()
+        controller = app.session.controller
+        plan = None if app.session.has_4axis else controller.autoProbePlan(self.config)
+        set_in_job = plan["set_in_job"] if plan is not None else set()
+        items = wcs_legend_items(
+            [] if app.session.has_4axis else controller.programWCS(),
+            self.start_wcs,
+            set_in_job,
+            app.session.has_4axis,
+        )
+        # One WCS keeps the title colour. Several WCS use the list instead.
+        card.show_dot = len(items) <= 1
+        legend.set_items(items if len(items) > 1 else [])
 
     def load_zprobe_label(self):
         app = App.get_running_app()
