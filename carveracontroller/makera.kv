@@ -294,16 +294,17 @@
             pos: self.pos
             size: self.size
     size_hint_y: None
-    text_size: self.width, None
+    text_size: self.size if app.session and app.session.code_list_line_mode == 'shorten' else (self.width, None)
     halign: 'left'
-    valign: 'top'
-    shorten: False
-    height: max(dp(20), self.texture_size[1])
+    valign: 'middle' if app.session and app.session.code_list_line_mode == 'shorten' else 'top'
+    shorten: True if app.session and app.session.code_list_line_mode == 'shorten' else False
+    shorten_from: 'right'
+    height: dp(20)
 
 <GCodeRow>:
     orientation: 'horizontal'
     size_hint_y: None
-    height: max(dp(20), code_label.texture_size[1])
+    height: dp(20)
     spacing: dp(4)
     padding: dp(2), 0
     canvas.before:
@@ -333,11 +334,12 @@
         markup: True
         color: root.color
         halign: 'left'
-        valign: 'top'
+        valign: 'middle' if app.session and app.session.code_list_line_mode == 'shorten' else 'top'
         size_hint_y: None
-        height: self.texture_size[1]
-        text_size: self.width, None
-        shorten: False
+        height: dp(20) if app.session and app.session.code_list_line_mode == 'shorten' else self.texture_size[1]
+        text_size: self.size if app.session and app.session.code_list_line_mode == 'shorten' else (self.width, None)
+        shorten: True if app.session and app.session.code_list_line_mode == 'shorten' else False
+        shorten_from: 'right'
 
 <GridBoxLayout@BoxLayout>:
     orientation: 'vertical'

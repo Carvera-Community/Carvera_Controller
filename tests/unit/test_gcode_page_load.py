@@ -2,8 +2,10 @@
 
 from types import SimpleNamespace
 
+from kivy.base import EventLoop
+
 from carveracontroller.CNC import escape_gcode_markup, highlight_gcode_line
-from carveracontroller.main import GCodeRow, MachineSession
+from carveracontroller.main import GCodeRow, MachineSession, code_list_row_min_height
 
 PAGE_SIZE = 10000
 
@@ -21,7 +23,7 @@ class _CountingList(list):
 def _session(lines, curr_page=1, total_pages=1):
     root = MachineSession.__new__(MachineSession)
     root.lines = lines
-    root.gcode_rv = SimpleNamespace(data=_CountingList([{"text": "old"}]), data_length=1)
+    root.gcode_rv = SimpleNamespace(data=_CountingList([{"text": "old"}]), data_length=1, width=0)
     root.gcode_highlight_enabled = True
     root.curr_page = curr_page
     root.total_pages = total_pages
@@ -43,6 +45,19 @@ def test_load_page_assigns_plain_rows_once(monkeypatch):
     assert [row["text"] for row in root.gcode_rv.data] == ["G21", "G1 X1", "M5"]
     assert [row["line_no"] for row in root.gcode_rv.data] == [1, 2, 3]
     assert all("highlighted_text" not in row for row in root.gcode_rv.data)
+    assert all("height" not in row for row in root.gcode_rv.data)
+
+
+def test_load_page_stamps_row_heights_when_list_width_is_known(monkeypatch):
+    monkeypatch.setattr("carveracontroller.main.MAX_LOAD_LINES", PAGE_SIZE, raising=False)
+    EventLoop.ensure_window()
+    root = _session(["G21\n", "G1 " + "X123.456 Y654.321 " * 12])
+    root.gcode_rv.width = 420
+    root.load_page(1)
+
+    min_height = code_list_row_min_height()
+    assert min_height <= root.gcode_rv.data[0]["height"] <= min_height + 2
+    assert root.gcode_rv.data[1]["height"] > root.gcode_rv.data[0]["height"]
 
 
 def test_load_page_uses_requested_page_slice(monkeypatch):
