@@ -298,12 +298,12 @@
     valign: 'middle' if app.session and app.session.code_list_line_mode == 'shorten' else 'top'
     shorten: True if app.session and app.session.code_list_line_mode == 'shorten' else False
     shorten_from: 'right'
-    height: dp(20) if app.session and app.session.code_list_line_mode == 'shorten' else max(dp(20), self.texture_size[1])
+    height: dp(20)
 
 <GCodeRow>:
     orientation: 'horizontal'
     size_hint_y: None
-    height: dp(20) if app.session and app.session.code_list_line_mode == 'shorten' else max(dp(20), code_label.texture_size[1])
+    height: dp(20)
     spacing: dp(4)
     padding: dp(2), 0
     canvas.before:
