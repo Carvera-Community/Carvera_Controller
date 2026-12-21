@@ -2445,6 +2445,30 @@ class SelectableLabel(RecycleDataViewBehavior, Label):
                     view.selected = key == index
 
 
+CODE_LIST_LINE_WRAP = "wrap"
+CODE_LIST_LINE_SHORTEN = "shorten"
+CODE_LIST_LINE_MODE_KEY = "code_list_line_mode"
+
+
+def normalize_code_list_line_mode(value):
+    """Return wrap unless the stored value is shorten."""
+    if value == CODE_LIST_LINE_SHORTEN:
+        return CODE_LIST_LINE_SHORTEN
+    return CODE_LIST_LINE_WRAP
+
+
+def configured_code_list_line_mode():
+    """G-code and MDI line display from G-Code Viewer settings, defaulting to wrap."""
+    if Config.has_section("carvera") and Config.has_option("carvera", CODE_LIST_LINE_MODE_KEY):
+        return normalize_code_list_line_mode(Config.get("carvera", CODE_LIST_LINE_MODE_KEY))
+    return CODE_LIST_LINE_WRAP
+
+
+def code_list_line_shortens():
+    """True when G-code and MDI rows should shorten instead of wrapping."""
+    return configured_code_list_line_mode() == CODE_LIST_LINE_SHORTEN
+
+
 class Row(IntellisenseExplainRowMixin, SelectableLabel):
     """MDI history row with command-explanation hover and selection popups."""
 
@@ -2456,15 +2480,29 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
         super().__init__(**kwargs)
         self.bind_intellisense_hover()
         self.size_hint_y = None
-        self.shorten = False
-        self.bind(width=self._sync_wrap_width, texture_size=self._sync_wrapped_height)
+        self.bind(width=self._sync_wrap_width, height=self._sync_wrap_width, texture_size=self._sync_wrapped_height)
+        self.apply_code_list_line_mode()
+
+    def apply_code_list_line_mode(self, *_args):
         self._sync_wrap_width()
+        self._sync_wrapped_height()
 
     def _sync_wrap_width(self, *_args):
+        if code_list_line_shortens():
+            self.shorten = True
+            self.shorten_from = "right"
+            self.valign = "middle"
+            self.text_size = self.size
+            return
+        self.shorten = False
+        self.valign = "top"
         self.text_size = (self.width, None)
 
     def _sync_wrapped_height(self, *_args):
-        height = max(code_list_row_min_height(), self.texture_size[1])
+        if code_list_line_shortens():
+            height = code_list_row_min_height()
+        else:
+            height = max(code_list_row_min_height(), self.texture_size[1])
         if self.height != height:
             self.height = height
         store_code_list_row_height(self, height)
@@ -2484,7 +2522,7 @@ class Row(IntellisenseExplainRowMixin, SelectableLabel):
         display = highlighted or plain
         if self.text != display:
             self.text = display
-        self._sync_wrapped_height()
+        self.apply_code_list_line_mode()
         return result
 
     def apply_selection(self, rv, index, is_selected):
@@ -2550,23 +2588,41 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
     def on_kv_post(self, _base_widget):
         label = self._code_label()
         if label is not None:
-            label.shorten = False
-            label.bind(width=self._sync_code_label_wrap, texture_size=self._sync_wrapped_height)
-            self._sync_code_label_wrap()
-            self._sync_wrapped_height()
+            label.bind(
+                width=self._sync_code_label_wrap,
+                height=self._sync_code_label_wrap,
+                texture_size=self._sync_wrapped_height,
+            )
+            self.apply_code_list_line_mode()
+
+    def apply_code_list_line_mode(self, *_args):
+        self._sync_code_label_wrap()
+        self._sync_wrapped_height()
 
     def _sync_code_label_wrap(self, *_args):
         label = self._code_label()
-        if label is not None:
-            label.text_size = (label.width, None)
+        if label is None:
+            return
+        if code_list_line_shortens():
+            label.shorten = True
+            label.shorten_from = "right"
+            label.valign = "middle"
+            label.text_size = label.size
+            return
+        label.shorten = False
+        label.valign = "top"
+        label.text_size = (label.width, None)
 
     def _code_label(self):
         return self.ids.get("code_label") if getattr(self, "ids", None) else None
 
     def _sync_wrapped_height(self, *_args):
-        label = self._code_label()
-        texture_height = label.texture_size[1] if label is not None else 0
-        height = max(code_list_row_min_height(), texture_height)
+        if code_list_line_shortens():
+            height = code_list_row_min_height()
+        else:
+            label = self._code_label()
+            texture_height = label.texture_size[1] if label is not None else 0
+            height = max(code_list_row_min_height(), texture_height)
         if self.height != height:
             self.height = height
         store_code_list_row_height(self, height)
@@ -2591,7 +2647,7 @@ class GCodeRow(IntellisenseExplainRowMixin, RecycleDataViewBehavior, BoxLayout):
         super().refresh_view_attrs(rv, index, data)
         # Markup is only needed for rows the recycle view actually shows.
         self.highlighted_text = self._markup_for_visible_line(data.get("text") or "")
-        self._sync_wrapped_height()
+        self.apply_code_list_line_mode()
         self._update_is_resume_line()
         # Bind so flag updates when user changes resume line in popup
         app = App.get_running_app()
@@ -3087,6 +3143,7 @@ class MachineSession(RelativeLayout):
     supports_auto_ext_out = BooleanProperty(False)
     fw_version_digitized = NumericProperty(0)
     mdi_data = ListProperty([])
+    code_list_line_mode = StringProperty("wrap")
     jog_mode_text = StringProperty(tr._("Jog Mode:Step"))
     jog_speed_text = StringProperty(tr._("Jog Speed:Max"))
     jog_keyboard_enable = StringProperty("normal")
@@ -3401,6 +3458,7 @@ class MachineSession(RelativeLayout):
         if Config.has_option("carvera", "invert_y_axis_jogging"):
             App.get_running_app().invert_y_axis_jogging = Config.get("carvera", "invert_y_axis_jogging") == "1"
 
+        self._load_code_list_line_mode()
         self._load_gcode_highlight_settings()
         self._stop_syntax_theme = watch_theme(self._refresh_syntax_highlighting)
         self._load_playbar_tool_change_marker_settings()
@@ -3479,6 +3537,22 @@ class MachineSession(RelativeLayout):
             else "1"
         )
         self.show_playbar_tool_change_markers = raw_enabled not in ("0", "false", "False")
+
+    def _load_code_list_line_mode(self):
+        """Read G-code and MDI line display mode into a cached attribute."""
+        self.code_list_line_mode = configured_code_list_line_mode()
+
+    def _refresh_code_list_line_mode(self):
+        """Apply the current wrap or shorten mode to the G-code and MDI lists."""
+        for rv in (getattr(self, "gcode_rv", None), getattr(self, "manual_rv", None)):
+            if rv is None:
+                continue
+            reflow_code_list_rows(rv)
+            views = getattr(getattr(rv, "view_adapter", None), "views", None) or {}
+            for view in views.values():
+                apply_mode = getattr(view, "apply_code_list_line_mode", None)
+                if apply_mode is not None:
+                    apply_mode()
 
     def _load_gcode_highlight_settings(self):
         """Read gcode highlighting config into cached attributes."""
@@ -10067,6 +10141,22 @@ class MachineSession(RelativeLayout):
                 self.gcode_viewer._begin_line_times_job(show_progress=False)
                 self.refresh_gcode_color_legend()
                 self._refresh_idle_progress_info()
+
+        if CODE_LIST_LINE_MODE_KEY in self.controller_setting_change_list:
+            mode = normalize_code_list_line_mode(self.controller_setting_change_list[CODE_LIST_LINE_MODE_KEY])
+            app = App.get_running_app()
+            sessions = [self]
+            if app is not None:
+                getter = getattr(app, "_controller_sessions", None)
+                if getter is not None:
+                    found = getter()
+                    if found:
+                        sessions = found
+            for session in sessions:
+                session.code_list_line_mode = mode
+                refresh = getattr(session, "_refresh_code_list_line_mode", None)
+                if refresh is not None:
+                    refresh()
 
         if "gcode_highlight_enabled" in self.controller_setting_change_list:
             self.gcode_highlight_enabled = self.controller_setting_change_list["gcode_highlight_enabled"] not in (
