@@ -8,7 +8,11 @@ from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from carveracontroller.Controller import LOAD_DIR
+import pytest
+from kivy.config import ConfigParser
+
+from carveracontroller.addons.config_history import CONFIG_HISTORY_LIMIT_KEY, ConfigHistory
+from carveracontroller.Controller import CONN_USB, CONN_WIFI, LOAD_DIR
 from carveracontroller.main import MachineSession, transfer_confirm_message
 from carveracontroller.ui.file_browser.FileBrowserPopup import FileBrowserPopup
 from carveracontroller.ui.file_browser.sources import (
@@ -851,6 +855,180 @@ def test_machine_config_download_still_applies_settings(monkeypatch, tmp_path):
     root.load_gcode_file.assert_not_called()
     assert any(getattr(cb, "func", None) is root.finishLoadConfig for cb in scheduled)
     assert root.controller.queryTime in scheduled
+
+
+@pytest.mark.parametrize(("result", "should_record"), [(1, True), (0, True), (None, False), (-1, False)])
+def test_connection_records_only_successful_config_bytes(monkeypatch, tmp_path, result, should_record):
+    root = _download_host(tmp_path)
+    root.controller.connection_type = CONN_WIFI
+    root.controller.connection_address = " My-Machine:2222 "
+    history = ConfigHistory(tmp_path / "user-data")
+    cache = tmp_path / "config.txt"
+    raw = b"# exact download\r\nstep 100\r\n"
+
+    def download(tmp_filename, md5, _progress_cb):
+        if result == 0:
+            assert md5  # The modem confirmed the already-present cache.
+        with open(tmp_filename, "wb") as target:
+            target.write(raw if result == 1 else b"partial")
+        return result
+
+    if result == 0:
+        cache.write_bytes(raw)
+    root._machine_config_cache_path = lambda: str(cache)
+    root.controller.stream.download.side_effect = download
+    scheduled = []
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: SimpleNamespace(config_history=history))
+    monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
+    monkeypatch.setattr(
+        "carveracontroller.main.threading.Thread",
+        lambda target, args, kwargs: SimpleNamespace(start=lambda: target(*args, **kwargs)),
+    )
+
+    root.download_config_file()
+
+    entries = history.snapshots("wifi:my-machine:2222")
+    assert [entry.path.read_bytes() for entry in entries] == ([raw] if should_record else [])
+    assert root.confirmed_config_snapshot("wifi:my-machine:2222") == (entries[0] if should_record else None)
+    root.controller.thread = object()
+    assert root.confirmed_config_snapshot("wifi:my-machine:2222") is None
+    apply = next(cb for cb in scheduled if getattr(cb, "func", None) is root.finishLoadConfig)
+    assert apply.args == (should_record,)
+    root.controller.downloadCommand.assert_called_once_with("/sd/config.txt")
+
+
+@pytest.mark.parametrize("switched_link", [False, True])
+def test_config_apply_continues_if_history_cannot_be_recorded(monkeypatch, tmp_path, switched_link):
+    root = _download_host(tmp_path)
+    root.controller.connection_type = CONN_WIFI
+    root.controller.connection_address = "machine"
+    root.controller.thread = object()
+    history = SimpleNamespace(record=MagicMock(side_effect=OSError("disk full")))
+    scheduled = []
+
+    def download(*args):
+        if switched_link:
+            root.controller.thread = object()
+        return _complete_download(*args)
+
+    root.controller.stream.download.side_effect = download
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: SimpleNamespace(config_history=history))
+    monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
+    monkeypatch.setattr(
+        "carveracontroller.main.threading.Thread",
+        lambda target, args, kwargs: SimpleNamespace(start=lambda: target(*args, **kwargs)),
+    )
+
+    root.download_config_file()
+
+    assert history.record.call_count == (0 if switched_link else 1)
+    assert root.confirmed_config_snapshot("wifi:machine:2222") is None
+    apply = next(cb for cb in scheduled if getattr(cb, "func", None) is root.finishLoadConfig)
+    assert apply.args == (True,)
+
+
+def test_remote_file_changes_clear_current_snapshot_only_for_config():
+    snapshot = object()
+    root = SimpleNamespace(
+        _confirmed_config_snapshot=snapshot,
+        controller=SimpleNamespace(rmCommand=MagicMock(), mvCommand=MagicMock()),
+        file_popup=SimpleNamespace(machine_dir="/sd"),
+        input_popup=SimpleNamespace(txt_content=SimpleNamespace(text="config.txt")),
+    )
+
+    MachineSession.startRemoteDelete(root, "/sd/gcodes/job.nc")
+    assert root._confirmed_config_snapshot is snapshot
+    assert MachineSession.renameRemoteFile(root, "/sd/config.old")
+    assert root._confirmed_config_snapshot is None
+
+    root._confirmed_config_snapshot = snapshot
+    MachineSession.startRemoteDelete(root, "/sd/config.txt")
+    assert root._confirmed_config_snapshot is None
+
+
+def test_usb_history_uses_session_device_identity_or_unambiguous_path(monkeypatch, tmp_path):
+    root = _download_host(tmp_path)
+    root.controller.connection_type = CONN_USB
+    monkeypatch.setattr(root, "_store_usb_device_identity", MagicMock())
+
+    def device(path, serial):
+        return {"device_path": path, "device_id": "CAFE:1111", "serial": serial}
+
+    for path in ("/dev/tty0", "/dev/tty1"):
+        root.controller.connection_address = path
+        root._store_usb_device_id_for_path(path, [device(path, "Maker123")])
+        assert root.machine_config_history_key() == "usb:serial:CAFE:1111:maker123"
+
+    entries = [device("/dev/tty0", "Maker123"), device("/dev/tty1", "maker123")]
+    for path in ("/dev/tty0", "/dev/tty1"):
+        root.controller.connection_address = path
+        root._store_usb_device_id_for_path(path, entries)
+        assert root.machine_config_history_key() == f"usb:path:{path}"
+
+    path = "usbbulk://CAFE:1111"
+    root.controller.connection_address = path
+    root._store_usb_device_id_for_path(path, [device(path, "")])
+    assert root.machine_config_history_key() is None
+    root.controller.stream.dev = SimpleNamespace(bus=1, port_numbers=(2, 3))
+    assert root.machine_config_history_key() == "usb:bulk-port:1:2.3"
+
+
+def test_controller_settings_load_shared_history_with_saved_limit(monkeypatch, tmp_path):
+    data_dir = tmp_path / "app-data"
+    previous_history = ConfigHistory(data_dir)
+    cache = tmp_path / "config.txt"
+    for contents in (b"oldest", b"older", b"latest"):
+        cache.write_bytes(contents)
+        previous_history.record("offline", cache)
+
+    config = ConfigParser()
+    for section in ("carvera", "graphics", "kivy"):
+        config.add_section(section)
+    config.set("carvera", CONFIG_HISTORY_LIMIT_KEY, "2.0")
+    app = SimpleNamespace(user_data_dir=str(tmp_path / "default-dir"))
+    monkeypatch.setenv("APP_USER_DATA_DIR", str(data_dir))
+    monkeypatch.setattr("carveracontroller.main.Config", config)
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: app)
+    host = SimpleNamespace(
+        config_popup=SimpleNamespace(settings_panel=MagicMock()),
+        _update_macro_button_text=MagicMock(),
+    )
+
+    MachineSession.load_controller_config(host)
+
+    assert config.get("carvera", CONFIG_HISTORY_LIMIT_KEY) == "2"
+    shared = app.config_history
+    assert [entry.path.read_bytes() for entry in shared.snapshots("offline")] == [b"latest", b"older"]
+
+    MachineSession.load_controller_config(host)
+    assert app.config_history is shared
+
+
+@pytest.mark.parametrize(("value", "count"), [("1.0", "1"), ("0.5", "20")])
+def test_applying_history_limit_normalizes_setting_and_prunes_offline_machines(monkeypatch, tmp_path, value, count):
+    history = ConfigHistory(tmp_path)
+    cache = tmp_path / "config.txt"
+    for key in ("current", "offline"):
+        for contents in (b"old", b"new"):
+            cache.write_bytes(contents)
+            history.record(key, cache)
+    widget = SimpleNamespace(section="carvera", key=CONFIG_HISTORY_LIMIT_KEY, value=value)
+    host = SimpleNamespace(
+        controller_setting_change_list={CONFIG_HISTORY_LIMIT_KEY: value},
+        config_popup=SimpleNamespace(_all_setting_items=lambda: [widget], get_original=lambda *args: "20"),
+    )
+    write = MagicMock()
+    monkeypatch.setattr("carveracontroller.main.config_write_one", write)
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: SimpleNamespace(config_history=history))
+
+    MachineSession._apply_config_history_setting_change(host)
+
+    write.assert_called_once_with("carvera", CONFIG_HISTORY_LIMIT_KEY, count)
+    assert widget.value == count
+    for key in ("current", "offline"):
+        assert [entry.path.read_bytes() for entry in history.snapshots(key)] == (
+            [b"new"] if count == "1" else [b"new", b"old"]
+        )
 
 
 def test_machine_child_entry_path_uses_listed_dir():

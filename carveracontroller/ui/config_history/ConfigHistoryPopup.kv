@@ -1,0 +1,79 @@
+#:import tr carveracontroller.__main__.tr
+
+<ConfigHistoryRow>:
+    spacing: dp(8)
+    padding: dp(8), dp(4)
+    canvas.before:
+        Color:
+            rgba: app.theme.row_heading
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(4)]
+    Label:
+        text: root.timestamp
+        text_size: self.size
+        halign: 'left'
+        valign: 'middle'
+        color: app.theme.text
+        shorten: True
+        shorten_from: 'right'
+    FileBrowserBadge:
+        text: root.badge
+        pos_hint: {'center_y': 0.5}
+    PopupActionButton:
+        size_hint_x: None
+        width: max(dp(88), self.texture_size[0] + dp(48))
+        icon: 'data/download.png'
+        btn_text: tr._('Save…')
+        flat: True
+        on_release: root.save(root.snapshot)
+
+<ConfigHistoryPopup>:
+    size_hint: 0.88, 0.72
+    size_hint_max_x: dp(620)
+    auto_dismiss: False
+    BoxLayout:
+        orientation: 'vertical'
+        padding: dp(16)
+        spacing: dp(10)
+        Label:
+            text: tr._('Config history')
+            bold: True
+            font_size: dp(18)
+            size_hint_y: None
+            height: dp(34)
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+        FloatLayout:
+            RecycleView:
+                id: snapshots
+                pos_hint: {'x': 0, 'y': 0}
+                viewclass: 'ConfigHistoryRow'
+                do_scroll_x: False
+                bar_width: dp(4)
+                RecycleBoxLayout:
+                    default_size: None, dp(46)
+                    default_size_hint: 1, None
+                    size_hint_y: None
+                    height: self.minimum_height
+                    spacing: dp(4)
+                    orientation: 'vertical'
+            Label:
+                id: empty_history
+                pos_hint: {'x': 0, 'y': 0}
+                text: root.empty_text
+                opacity: 1 if root.empty_text else 0
+                text_size: self.size
+                halign: 'center'
+                valign: 'middle'
+                color: app.theme.text_secondary
+        PopupActionButton:
+            pos_hint: {'right': 1}
+            size_hint: None, None
+            size: max(dp(96), self.texture_size[0] + dp(48)), dp(40)
+            btn_text: tr._('Close')
+            icon: 'data/close.png'
+            flat: True
+            on_release: root.dismiss()
