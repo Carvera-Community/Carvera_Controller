@@ -126,6 +126,12 @@ from carveracontroller.addons.beds.store import (
 )
 from carveracontroller.addons.beds.ui.BedSettingsPopup import BedSettingsPopup
 from carveracontroller.addons.cam import CamMetadata, extract_cam_metadata
+from carveracontroller.addons.config_history import (
+    CONFIG_HISTORY_LIMIT_KEY,
+    REMOTE_CONFIG_PATH,
+    ConfigHistory,
+    normalize_history_limit,
+)
 from carveracontroller.addons.facing.FacingWizardPopup import FacingWizardPopup
 from carveracontroller.addons.keyboard_shortcuts import SettingKeyboardShortcuts, ShortcutManager
 from carveracontroller.addons.pendant import (
@@ -239,7 +245,7 @@ from functools import partial
 from kivy.core.window import Window
 from kivy.resources import resource_add_path
 
-from .WIFIStream import MachineDetector
+from .WIFIStream import MachineDetector, split_host_port
 
 if sys.platform == "ios":
     from pyobjus import autoclass
@@ -3599,6 +3605,19 @@ class MachineSession(RelativeLayout):
                 setting.pop("default", None)
             controller_config.append(setting)
 
+        raw_limit = Config.get("carvera", CONFIG_HISTORY_LIMIT_KEY)
+        limit = normalize_history_limit(raw_limit)
+        if raw_limit != str(limit):
+            Config.set("carvera", CONFIG_HISTORY_LIMIT_KEY, str(limit))
+        app = App.get_running_app()
+        if app is not None and getattr(app, "config_history", None) is None:
+            history = ConfigHistory(os.environ.get("APP_USER_DATA_DIR") or app.user_data_dir)
+            app.config_history = history
+            try:
+                history.set_limit(limit)
+            except OSError:
+                logger.exception("Could not prune machine config history on startup")
+
         self.config_popup.settings_panel.add_json_panel(tr._("Controller"), Config, data=json.dumps(controller_config))
 
         self._update_macro_button_text()
@@ -4717,9 +4736,21 @@ class MachineSession(RelativeLayout):
         list via ``entries`` to avoid re-scanning USB (the scan is the slow part)."""
         if entries is None:
             entries = Utils.list_identifiable_usb_devices()
+        self._usb_history_identity = None
         for entry in entries:
             if Utils.same_usb_device_path(entry["device_path"], device_path):
-                self._store_usb_device_identity(entry["device_id"], entry["serial"])
+                device_id, serial = entry["device_id"], entry["serial"]
+                self._store_usb_device_identity(device_id, serial)
+                if (
+                    serial
+                    and sum(
+                        candidate["device_id"].upper() == device_id.upper()
+                        and Utils.same_usb_serial(candidate["serial"], serial)
+                        for candidate in entries
+                    )
+                    == 1
+                ):
+                    self._usb_history_identity = (device_path, f"usb:serial:{device_id.upper()}:{serial.casefold()}")
                 return
         from carveracontroller.USBBulkStream import parse_usb_bulk_address
 
@@ -6019,10 +6050,33 @@ class MachineSession(RelativeLayout):
     def download_config_file(self):
         self.downloading_size = 1024 * 5
         self.downloading_config = True
-        remote_path = "/sd/config.txt"
-        self.downloading_file = remote_path
+        self.downloading_file = REMOTE_CONFIG_PATH
+        self._confirmed_config_snapshot = None
         local_path = self._machine_config_cache_path()
-        threading.Thread(target=self.doDownload, args=(remote_path, local_path)).start()
+        app = App.get_running_app()
+        history = getattr(app, "config_history", None)
+        machine_key = self.machine_config_history_key() if history is not None else None
+        # A transport object can be reused on reconnect; its receive thread
+        # identifies the open link that owns these downloaded bytes.
+        link = getattr(self.controller, "thread", None)
+
+        def record_snapshot(path):
+            if getattr(self.controller, "thread", None) is not link:
+                return
+            if self.machine_config_history_key() != machine_key:
+                return
+            try:
+                snapshot = history.record(machine_key, path)
+            except OSError:
+                logger.exception("Could not save machine config history")
+            else:
+                self._confirmed_config_snapshot = (link, machine_key, snapshot)
+
+        threading.Thread(
+            target=self.doDownload,
+            args=(REMOTE_CONFIG_PATH, local_path),
+            kwargs={"on_config_downloaded": record_snapshot if machine_key is not None else None},
+        ).start()
 
     # -----------------------------------------------------------------------
     def finishLoadConfig(self, success, *args):
@@ -6136,6 +6190,49 @@ class MachineSession(RelativeLayout):
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", str(key))
         return os.path.join(self.temp_dir, f"config_{safe}.txt")
 
+    def machine_config_history_key(self):
+        """Identify the live connection without using the global reconnect settings."""
+        controller = self.controller
+        address = getattr(controller, "connection_address", None)
+        stream = controller.stream
+        if (
+            not address
+            or stream is None
+            or getattr(self, "_wifi_connect_in_progress", False)
+            or getattr(self, "_usb_connect_in_progress", False)
+        ):
+            return None
+        if controller.connection_type == CONN_WIFI:
+            host, port = split_host_port(address)
+            return f"wifi:{host.casefold()}:{port}" if host else None
+        if controller.connection_type != CONN_USB:
+            return None
+        identity = getattr(self, "_usb_history_identity", None)
+        if identity is not None and Utils.same_usb_device_path(identity[0], address):
+            return identity[1]
+
+        from .USBBulkStream import is_usb_bulk_address
+
+        if is_usb_bulk_address(address):
+            # A serial-less or cloned bulk URL is not a device path. Use the
+            # actual port topology if libusb can identify the connected port.
+            device = getattr(stream, "dev", None)
+            bus = getattr(device, "bus", None)
+            ports = getattr(device, "port_numbers", None)
+            if bus is None or not ports:
+                return None
+            return f"usb:bulk-port:{bus}:{'.'.join(map(str, ports))}"
+        path = address.casefold() if sys.platform.startswith("win") else address
+        return f"usb:path:{path}"
+
+    def confirmed_config_snapshot(self, machine_key):
+        """Return the snapshot verified on this link, if the config is still known."""
+        confirmed = getattr(self, "_confirmed_config_snapshot", None)
+        if confirmed is not None:
+            link, key, snapshot = confirmed
+            if key == machine_key and link is getattr(self.controller, "thread", None):
+                return snapshot
+
     def _gcode_thumbnail_cache(self):
         cache = thumbnail_cache_for_app()
         if cache is not None:
@@ -6200,7 +6297,7 @@ class MachineSession(RelativeLayout):
         cache.ingest_file(source, machine_cache_key(conn, remote_path), size, date_raw)
 
     # -----------------------------------------------------------------------
-    def doDownload(self, remote_path, local_path, show_progress=True, open_after=True):
+    def doDownload(self, remote_path, local_path, show_progress=True, open_after=True, *, on_config_downloaded=None):
         app = App.get_running_app()
         was_config_download = self.downloading_config
         # Config backup reuses downloading_config so /sd is not added to recents, but those
@@ -6332,6 +6429,8 @@ class MachineSession(RelativeLayout):
                         (Controller.MSG_NORMAL, tr._("Config unchanged (MD5 match), using cached file"))
                     )
             if apply_config:
+                if on_config_downloaded is not None and not was_backup and remote_path == REMOTE_CONFIG_PATH:
+                    on_config_downloaded(local_path)
                 if show_progress:
                     Clock.schedule_once(partial(self.progressUpdate, 100, "", True), 0)
                 Clock.schedule_once(partial(self.finishLoadConfig, True), 0.1)
@@ -6820,6 +6919,8 @@ class MachineSession(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def startRemoteDelete(self, filename):
+        if machine_path_key(filename) == REMOTE_CONFIG_PATH:
+            self._confirmed_config_snapshot = None
         self.deleting_remote_file = filename
         self.controller.sendNUM = 0
         self.controller.loadNUM = LOAD_RM
@@ -6840,6 +6941,8 @@ class MachineSession(RelativeLayout):
         new_name = os.path.join(self.file_popup.machine_dir, self.input_popup.txt_content.text)
         if filename == new_name:
             return False
+        if REMOTE_CONFIG_PATH in (machine_path_key(filename), machine_path_key(new_name)):
+            self._confirmed_config_snapshot = None
         self.controller.mvCommand(os.path.normpath(filename), os.path.normpath(new_name))
         return True
 
@@ -7465,6 +7568,8 @@ class MachineSession(RelativeLayout):
             )
         if firmware:
             remotename = self._firmware_plan(self.uploading_file).remote_path
+        if machine_path_key(remotename) in (REMOTE_CONFIG_PATH, REMOTE_CONFIG_PATH + ".lz"):
+            self._confirmed_config_snapshot = None
         displayname = self.uploading_file
         if displayname.endswith(".lz"):
             # 删除 ".lz" 后缀
@@ -8529,6 +8634,7 @@ class MachineSession(RelativeLayout):
                     self.status_data_view.minr_text = tr._("disconnect")
                     self._sync_connection_buttons()
                     self.status_drop_down.btn_disconnect.disabled = True
+                    self._confirmed_config_snapshot = None
                     self.config_loaded = False
                     self.config_loading = False
                     self._config_apply_failed = False
@@ -8637,6 +8743,8 @@ class MachineSession(RelativeLayout):
                 and not self.config_loaded
                 and not self.config_loading
                 and not self._config_apply_failed
+                and not getattr(self, "_wifi_connect_in_progress", False)
+                and not getattr(self, "_usb_connect_in_progress", False)
                 and self._config_download_failures < MAX_CONFIG_DOWNLOAD_ATTEMPTS
                 and self.state == "Idle"
             ):
@@ -9962,6 +10070,7 @@ class MachineSession(RelativeLayout):
             self.apply_controller_setting_changes()
 
     def apply_machine_setting_changes(self):
+        self._confirmed_config_snapshot = None
         for key in self.setting_change_list:
             self.controller.setConfigValue(key, self.setting_change_list[key])
             time.sleep(0.1)
@@ -10082,8 +10191,26 @@ class MachineSession(RelativeLayout):
             self._apply_tool_change_markers()
 
         self._apply_file_browser_setting_changes()
+        if CONFIG_HISTORY_LIMIT_KEY in self.controller_setting_change_list:
+            self._apply_config_history_setting_change()
 
         self.controller_setting_change_list.clear()
+
+    def _apply_config_history_setting_change(self):
+        raw_limit = self.controller_setting_change_list[CONFIG_HISTORY_LIMIT_KEY]
+        original = self.config_popup.get_original("carvera", CONFIG_HISTORY_LIMIT_KEY)
+        limit = normalize_history_limit(raw_limit, fallback=normalize_history_limit(original))
+        if str(raw_limit) != str(limit):
+            config_write_one("carvera", CONFIG_HISTORY_LIMIT_KEY, str(limit))
+            for widget in self.config_popup._all_setting_items():
+                if widget.section == "carvera" and widget.key == CONFIG_HISTORY_LIMIT_KEY:
+                    widget.value = str(limit)
+                    break
+        try:
+            App.get_running_app().config_history.set_limit(limit)
+        except OSError:
+            logger.exception("Could not prune machine config history")
+            self.show_message_popup(tr._("Could not remove some older machine configs from history."), False)
 
     def _apply_file_browser_setting_changes(self):
         changes = self.controller_setting_change_list
@@ -10127,6 +10254,7 @@ class MachineSession(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def restoreSettings(self):
+        self._confirmed_config_snapshot = None
         self.controller.restoreConfigCommand()
 
     def enter_laser_mode(self):
@@ -10269,6 +10397,7 @@ class MachineSession(RelativeLayout):
 
     # -----------------------------------------------------------------------
     def defaultSettings(self):
+        self._confirmed_config_snapshot = None
         self.controller.defaultConfigCommand()
 
     # -----------------------------------------------------------------------

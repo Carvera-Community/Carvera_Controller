@@ -37,6 +37,47 @@
         text_size: self.width, None
         color: app.theme.text
 
+<LocalFilePickerProgress>:
+    pos_hint: {'x': 0, 'y': 0}
+    canvas.before:
+        Color:
+            rgba: app.theme.panel_inset
+        Rectangle:
+            pos: self.pos
+            size: self.size
+    BoxLayout:
+        orientation: 'vertical'
+        pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+        size_hint: 0.75, None
+        height: self.minimum_height
+        spacing: dp(8)
+        Label:
+            text: tr._('Opening %s') % root.path
+            size_hint_y: None
+            height: dp(28)
+            text_size: self.size
+            halign: 'center'
+            valign: 'middle'
+            shorten: True
+            shorten_from: 'left'
+            color: app.theme.text
+        ProgressBar:
+            size_hint_y: None
+            height: dp(18)
+            max: root.total
+            value: root.index
+        Label:
+            text: '%d / %d' % (root.index, root.total)
+            size_hint_y: None
+            height: dp(20)
+            color: app.theme.text_secondary
+        Button:
+            text: tr._('Cancel')
+            pos_hint: {'center_x': 0.5}
+            size_hint: None, None
+            size: min(dp(150), self.parent.width) if self.parent else dp(150), dp(40)
+            on_release: root.cancel()
+
 <LocalFilePickerSheet>:
     orientation: 'vertical'
     padding: dp(8)
@@ -125,6 +166,7 @@
             size_hint_x: 1
     FileChooserListView:
         id: fc
+        progress_cls: 'LocalFilePickerProgress'
         size_hint_y: 0.6
     Label:
         text: tr._('File name')

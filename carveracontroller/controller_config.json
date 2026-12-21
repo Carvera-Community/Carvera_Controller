@@ -72,6 +72,14 @@
         "default": "1"
     },
     {
+        "type": "numeric",
+        "title": "Machine config history limit",
+        "desc": "Maximum number of config.txt versions kept per machine. Enter a positive whole number (default: 10). Lowering the limit removes the oldest versions.",
+        "section": "carvera",
+        "key": "config_history_limit",
+        "default": "10"
+    },
+    {
         "type": "bool",
         "title": "Allow multiple machine connections",
         "desc": "Allow connecting to additional machines beyond one. Each connection opens in its own tab. The tab bar is shown only when more than one connection is open.",

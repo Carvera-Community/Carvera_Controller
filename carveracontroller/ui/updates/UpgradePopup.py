@@ -23,6 +23,7 @@ from carveracontroller.connections import session_machine_model, visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.action_button import PopupActionButton
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
+from carveracontroller.ui.config_history import ConfigHistoryPopup
 from carveracontroller.ui.theme import DARK, get_theme
 from carveracontroller.updater import (
     ChannelStatus,
@@ -247,6 +248,22 @@ class UpgradePopup(ModalView):
         if makera is not None:
             makera.start_back_up_config()
 
+    def _config_history_context(self):
+        app = App.get_running_app()
+        history = getattr(app, "config_history", None)
+        if history is None or not self._machine_connected():
+            return None
+        get_key = getattr(visible_machine(app), "machine_config_history_key", None)
+        key = get_key() if get_key is not None else None
+        return (history, key) if key is not None else None
+
+    def on_config_history(self):
+        context = self._config_history_context()
+        if context is not None:
+            history, key = context
+            machine = visible_machine(App.get_running_app())
+            ConfigHistoryPopup(history, key, current_snapshot=machine.confirmed_config_snapshot(key)).open()
+
     def _on_window_size(self, *_args):
         was_compact = self.compact
         self.set_compact_from_window()
@@ -419,6 +436,7 @@ class UpgradePopup(ModalView):
             key = ("controller", version, actions.can_download, self.compact)
         else:
             actions = self._firmware_actions()
+            can_config_history = self._config_history_context() is not None
             key = (
                 "firmware",
                 version,
@@ -426,6 +444,7 @@ class UpgradePopup(ModalView):
                 actions.one_click_supported,
                 actions.can_install_from_file,
                 actions.can_backup,
+                can_config_history,
                 self.compact,
             )
         if key == self._footer_key:
@@ -470,6 +489,14 @@ class UpgradePopup(ModalView):
                         disabled=not actions.can_backup,
                     )
                 )
+            bar.add_widget(
+                self._footer_btn(
+                    tr._("Config history"),
+                    self.on_config_history,
+                    icon="data/history.png",
+                    disabled=not can_config_history,
+                )
+            )
 
     def _footer_btn(self, text, callback, *, icon="", primary=False, disabled=False):
         extra = dp(50) if icon else dp(20)
