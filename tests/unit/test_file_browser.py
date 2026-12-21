@@ -152,6 +152,25 @@ def test_search_filters_by_name():
     assert names == ["lid.nc"]
 
 
+def test_search_wildcards():
+    names = ["Bezel top.nc", "bezel.gcode", "my bezel.nc", "bezel.nc.bak", "part[1].nc"]
+    entries = [_entry(name) for name in names]
+
+    def search(keyword):
+        rows = group_and_sort_entries(entries, keyword=keyword, translate=IDENTITY)
+        return {row["filename"] for row in rows}
+
+    assert search("*.nc") == {"Bezel top.nc", "my bezel.nc", "part[1].nc"}
+    assert search("bezel*.nc") == {"Bezel top.nc"}
+    assert search("*bezel*.nc") == {"Bezel top.nc", "my bezel.nc"}
+    assert search("bezel t*") == {"Bezel top.nc"}
+    assert search("part[?].nc") == {"part[1].nc"}
+    # Without wildcards it stays a substring match, spaces included
+    assert search(".nc") == {"Bezel top.nc", "my bezel.nc", "bezel.nc.bak", "part[1].nc"}
+    assert search("bezel .nc") == set()
+    assert search("  ") == set(names)
+
+
 def test_current_job_badge_and_selection():
     entries = [_entry("job.nc", path="/sd/gcodes/job.nc")]
     rows = group_and_sort_entries(

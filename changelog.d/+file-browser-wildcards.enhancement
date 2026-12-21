@@ -1,0 +1,1 @@
+File browser search now supports the wildcards * and ?, e.g. *.nc or bezel*.nc. Searches without a wildcard still match any part of the name
