@@ -1,13 +1,12 @@
 """Shared icon button used by popups and dialogs."""
 
 from kivy.app import App
-from kivy.core.window import Window
 from kivy.factory import Factory
 from kivy.graphics import Color, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, StringProperty
 
-from carveracontroller.addons.tooltips.Tooltips import ToolTipButton
+from carveracontroller.addons.tooltips.Tooltips import ToolTipButton, unbind_tooltip_mouse
 
 
 class PopupActionButton(ToolTipButton):
@@ -21,6 +20,7 @@ class PopupActionButton(ToolTipButton):
 
     def __init__(self, **kwargs):
         self._watched_theme = None
+        self._theme_app = None
         super().__init__(**kwargs)
         self.bind(
             state=self._sync_colors,
@@ -41,10 +41,20 @@ class PopupActionButton(ToolTipButton):
 
     def _bind_theme(self):
         app = App.get_running_app()
-        if app is None:
+        if app is None or self._theme_app is not None:
             return
+        self._theme_app = app
         app.fbind("theme", self._on_app_theme)
         self._on_app_theme(app, getattr(app, "theme", None))
+
+    def _unbind_theme(self):
+        """Drop app/theme references so a removed button can be garbage collected."""
+        app, self._theme_app = self._theme_app, None
+        if app is not None:
+            app.funbind("theme", self._on_app_theme)
+        if self._watched_theme is not None:
+            self._watched_theme.unbind(revision=self._sync_colors)
+            self._watched_theme = None
 
     def _on_app_theme(self, _app, theme):
         if self._watched_theme is not None:
@@ -97,7 +107,10 @@ class PopupActionButton(ToolTipButton):
     def on_parent(self, _instance, parent):
         if parent is None:
             self.close_tooltip()
-            Window.unbind(mouse_pos=self.on_mouse_pos)
+            unbind_tooltip_mouse(self)
+            self._unbind_theme()
+        else:
+            self._bind_theme()
 
 
 if "PopupActionButton" not in Factory.classes:

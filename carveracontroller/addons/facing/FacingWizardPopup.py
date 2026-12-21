@@ -925,7 +925,7 @@ class FacingWizardPopup(ModalView):
         if root.content.current != "File":
             root.content.transition.direction = "right"
             root.content.current = "File"
-        app.show_gcode_ctl_bar = False
+        app.session.show_gcode_ctl_bar = False
         try:
             root.cmd_manager.current = "gcode_cmd_page"
         except Exception:
@@ -943,8 +943,8 @@ class FacingWizardPopup(ModalView):
             root = app.root
             self.dismiss()
             self._switch_to_gcode_viewer_screen()
-            app.selected_local_filename = path
-            app.selected_remote_filename = ""
+            app.session.selected_local_filename = path
+            app.session.selected_remote_filename = ""
             root.progress_popup.progress_value = 0
             root.progress_popup.btn_cancel.disabled = True
             root.progress_popup.progress_text = tr._("Loading file") + "\n%s" % path

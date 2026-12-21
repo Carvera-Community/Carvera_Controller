@@ -265,6 +265,14 @@ class MatplotFigureTwinx(Widget):
         self.last_line: Any = None
         self.last_line_prop: dict[str, Any] = {}
 
+        # Live series can freeze tight layout after the first fit, then blit
+        # while the axis limits stay the same.
+        self._freeze_layout_after_draw = False
+        self._layout_needed = True
+        self._series_limits: tuple[Any, ...] | None = None
+        self._series_background = None
+        self._suppress_bitmap_update = False
+
         self.bind(size=self._on_size)
 
     def on_kv_post(self, _: Any) -> None:
@@ -902,23 +910,59 @@ class MatplotFigureTwinx(Widget):
         self.xmin, self.xmax = ax.get_xlim()
         self.ymin, self.ymax = ax.get_ylim()
 
-    def home(self) -> None:
-        """reset data axis
+    def request_layout(self) -> None:
+        """Fit axis labels again on the next full draw, then freeze the margins."""
+        self._layout_needed = True
+        self._series_limits = None
+        self._series_background = None
 
-        Return:
-            None
-        """
+    def _series_lines(self) -> list[Any]:
+        lines: list[Any] = []
+        if self.figure is None:
+            return lines
+        for ax in self.figure.axes:
+            lines.extend(ax.lines)
+        return lines
+
+    def _invalidate_series_background(self) -> None:
+        self._series_background = None
+
+    def _ensure_series_background(self) -> None:
+        """Cache the axes without the live series so later updates can blit."""
+        if self.figcanvas is None or self.figure is None:
+            self._series_background = None
+            return
+        if self._series_background is not None and not self._layout_needed:
+            return
+        lines = self._series_lines()
+        visibility = [line.get_visible() for line in lines]
+        for line in lines:
+            line.set_visible(False)
+        self._suppress_bitmap_update = True
+        try:
+            self.figcanvas.draw()
+            self._series_background = self.figcanvas.copy_from_bbox(self.figure.bbox)
+        finally:
+            self._suppress_bitmap_update = False
+            for line, visible in zip(lines, visibility):
+                line.set_visible(visible)
+
+    def _blit_series_lines(self) -> None:
+        canvas = self.figcanvas
+        canvas.restore_region(self._series_background)
+        for ax in self.figure.axes:
+            for line in ax.lines:
+                if line.get_visible():
+                    ax.draw_artist(line)
+        canvas.blit(self.figure.bbox)
+
+    def _apply_axis_limits(self) -> None:
         ax = self.figure.axes[0]
         xleft, xright = ax.get_xlim()
         ybottom, ytop = ax.get_ylim()
 
-        # check inverted data
-        inverted_x = False
-        if xleft > xright:
-            inverted_x = True
-        inverted_y = False
-        if ybottom > ytop:
-            inverted_y = True
+        inverted_x = xleft > xright
+        inverted_y = ybottom > ytop
 
         if inverted_x:
             ax.set_xlim(right=self.xmin, left=self.xmax)
@@ -932,21 +976,49 @@ class MatplotFigureTwinx(Widget):
         if self.twinx:
             ax2 = self.figure.axes[1]
             ybottom2, ytop2 = ax2.get_ylim()
-            inverted_y2 = False
             if ybottom2 > ytop2:
-                inverted_y2 = True
-            if inverted_y2:
                 ax2.set_ylim(top=self.ymin2, bottom=self.ymax2)
             else:
                 ax2.set_ylim(bottom=self.ymin2, top=self.ymax2)
-
             self.update_cursor()
 
+    def _current_axis_limits(self) -> tuple[Any, ...]:
+        limits: list[Any] = [self.xmin, self.xmax, self.ymin, self.ymax]
+        if self.twinx:
+            limits.extend((self.ymin2, self.ymax2))
+        return tuple(limits)
+
+    def draw_series(self) -> None:
+        """Redraw live series, blitting the lines when the axes have not moved."""
+        if self.figure is None or self.figcanvas is None:
+            return
+        self._apply_axis_limits()
+        if self.last_line is not None:
+            self.clear_line_prop()
+        limits = self._current_axis_limits()
+        if self._series_limits != limits:
+            # Wider tick labels need the margins fitted again.
+            self._layout_needed = True
+            self._series_background = None
+        self._ensure_series_background()
+        self._blit_series_lines()
+        self._series_limits = limits
+        self.refresh_hover()
+
+    def home(self) -> None:
+        """reset data axis
+
+        Return:
+            None
+        """
+        self._apply_axis_limits()
         if self.last_line is not None:
             self.clear_line_prop()
 
-        ax.figure.canvas.draw_idle()
-        ax.figure.canvas.flush_events()
+        self.figure.canvas.draw_idle()
+        self.figure.canvas.flush_events()
+        self._series_limits = None
+        self._series_background = None
 
     def back(self, *_args: Any) -> None:
         """
@@ -1058,9 +1130,14 @@ class MatplotFigureTwinx(Widget):
         if self._bitmap is None:
             print("No bitmap!")
             return
-        self._img_texture = Texture.create(size=(self.bt_w, self.bt_h))
-        self._img_texture.blit_buffer(bytes(self._bitmap), colorfmt="rgba", bufferfmt="ubyte")
-        self._img_texture.flip_vertical()
+        size = (int(self.bt_w), int(self.bt_h))
+        texture = self._img_texture
+        if texture is None or tuple(texture.size) != size:
+            texture = Texture.create(size=size)
+            self._img_texture = texture
+        texture.blit_buffer(bytes(self._bitmap), colorfmt="rgba", bufferfmt="ubyte")
+        texture.flip_vertical()
+        self.canvas.ask_update()
 
         self.update_hover()
         self.update_selector()
@@ -2763,9 +2840,9 @@ class MatplotFigureTwinx(Widget):
         s = "resize_event"
         event = ResizeEvent(s, self.figcanvas)
         self.figcanvas.callbacks.process(s, event)
-        self.figcanvas.draw_idle()
-
+        self.request_layout()
         self.figcanvas.draw()
+        self._invalidate_series_background()
         if self.legend_instance:
             for current_legend in self.legend_instance:
                 current_legend.update_size()
@@ -2968,6 +3045,20 @@ class MatplotFigureTwinx(Widget):
         self._box_size = x1 - x0, y1 - y0
 
 
+def _enable_tight_layout(fig: Any, pad: float) -> None:
+    if hasattr(fig, "set_layout_engine"):
+        fig.set_layout_engine("tight", pad=pad)
+    else:
+        fig.set_tight_layout({"pad": pad})
+
+
+def _disable_layout_engine(fig: Any) -> None:
+    if hasattr(fig, "set_layout_engine"):
+        fig.set_layout_engine("none")
+    else:
+        fig.set_tight_layout(False)
+
+
 class _FigureCanvas(FigureCanvasAgg):
     """Internal AGG Canvas"""
 
@@ -2979,15 +3070,26 @@ class _FigureCanvas(FigureCanvasAgg):
         """
         Render the figure using agg.
         """
+        widget = self.widget
+        fig = self.figure
+        layout_needed = bool(getattr(widget, "_layout_needed", False))
+        freeze_layout = bool(getattr(widget, "_freeze_layout_after_draw", False))
+        if layout_needed and freeze_layout and fig is not None:
+            _enable_tight_layout(fig, pad=0.4)
         super().draw()
+        if layout_needed and freeze_layout and fig is not None:
+            _disable_layout_engine(fig)
+            widget._layout_needed = False
         agg = self.get_renderer()
         w, h = agg.width, agg.height
         self._isDrawn = True
 
-        self.widget.bt_w = w
-        self.widget.bt_h = h
-        self.widget._bitmap = agg.buffer_rgba()
-        self.widget._draw_bitmap()
+        widget.bt_w = w
+        widget.bt_h = h
+        if getattr(widget, "_suppress_bitmap_update", False):
+            return
+        widget._bitmap = agg.buffer_rgba()
+        widget._draw_bitmap()
 
     def blit(self, _bbox: Any = None) -> None:
         """

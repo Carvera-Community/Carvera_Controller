@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import configparser
 import logging
+import math
 import os
 import platform
 import subprocess
@@ -18,6 +20,8 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.modalview import ModalView
 
 from carveracontroller.CNC import CNC
+from carveracontroller.config_store import config_write_many, config_write_one
+from carveracontroller.connections import visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
 from carveracontroller.ui.popups.set_position import (
@@ -64,6 +68,43 @@ def select_background_image(saved, matching):
     if matching:
         return matching[0], False
     return "None", False
+
+
+ZPROBE_DEFAULTS = {"origin": 1, "x_offset": 5.0, "y_offset": 5.0}
+
+
+def load_zprobe_settings(config=Config):
+    """Saved Auto Z Probe origin and offsets; missing or invalid values use ZPROBE_DEFAULTS."""
+    settings = dict(ZPROBE_DEFAULTS)
+    try:
+        origin = config.getint("carvera", "zprobe_origin")
+        if origin in (1, 2):
+            settings["origin"] = origin
+    except (configparser.Error, ValueError):
+        pass
+    for key in ("x_offset", "y_offset"):
+        try:
+            value = config.getfloat("carvera", "zprobe_" + key)
+            if math.isfinite(value):
+                settings[key] = value
+        except (configparser.Error, ValueError):
+            pass
+    return settings
+
+
+def save_zprobe_settings(origin, x_offset, y_offset, config=Config):
+    if not config.has_section("carvera"):
+        return False
+    return config_write_many(
+        {
+            "carvera": {
+                "zprobe_origin": str(origin),
+                "zprobe_x_offset": str(x_offset),
+                "zprobe_y_offset": str(y_offset),
+            }
+        },
+        config=config,
+    )
 
 
 def feature_switch_card_height(padding, *row_heights):
@@ -205,7 +246,7 @@ class CoordPopup(ModalView):
         self.MoveA_popup = MoveAPopup(self)
         self.mode = "Run"  # 'Margin' / 'ZProbe' / 'Leveling'
         self._suppress_background_image_config_write = False
-        self.user_play_file_image_dir = Config.get("carvera", "custom_bkg_img_dir")
+        self.user_play_file_image_dir = Config.get("carvera", "custom_bkg_img_dir", fallback="")
         self.custom_background_image_files = []
         self.builtin_background_image_files = []
         super().__init__(**kwargs)
@@ -221,9 +262,9 @@ class CoordPopup(ModalView):
                     self.builtin_background_image_files.append(filename.replace(".png", ""))
 
         Clock.schedule_once(self.populate_spinner, 0)
-        app = App.get_running_app()
-        if app is not None:
-            app.bind(model=self._on_machine_model_changed)
+        machine = visible_machine(App.get_running_app())
+        if machine is not None and hasattr(machine, "model"):
+            machine.bind(model=self._on_machine_model_changed)
         self.set_compact_from_window()
 
     def on_kv_post(self, base_widget):
@@ -233,7 +274,7 @@ class CoordPopup(ModalView):
         if self.lb_origin and not self.lb_origin.text:
             self.lb_origin.text = tr._(" (0, 0) from Anchor1")
         if self.lb_zprobe and not self.lb_zprobe.text:
-            self.lb_zprobe.text = tr._(" (10, 10) from Path Origin")
+            self.lb_zprobe.text = tr._(" (5, 5) from Work Origin")
         if self.lb_leveling and not self.lb_leveling.text:
             self.lb_leveling.text = tr._(" X Points: 10, Y Points: 10, Height: 5")
 
@@ -275,8 +316,8 @@ class CoordPopup(ModalView):
         app = App.get_running_app()
         # the program may use other WCS than the active one, so read all WCS, also when opened from
         # the Margin, ZProbe and AutoLevel buttons
-        app.root.controller.viewWCS()
-        self.multiple_wcs = not app.has_4axis and len(app.root.controller.programWCS()) > 1
+        app.session.controller.viewWCS()
+        self.multiple_wcs = not app.session.has_4axis and len(app.session.controller.programWCS()) > 1
 
     def on_hide_other_wcs(self, _instance, hide):
         self.cnc_workspace.hide_other_wcs = hide
@@ -294,9 +335,11 @@ class CoordPopup(ModalView):
         app = App.get_running_app()
         if app is None:
             return
-        community_extout = bool(app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.2.0"))
-        z1 = app.model == "Z1"
-        show_vacuum = app.model == "C1"
+        community_extout = bool(
+            app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0")
+        )
+        z1 = app.session.model == "Z1"
+        show_vacuum = app.session.model == "C1"
         _set_feature_row(self.ids.vacuum_switch_row, show_vacuum)
         _set_feature_row(self.ids.extout_switch_row, community_extout)
         _set_feature_row(self.ids.autoblow_switch_row, z1)
@@ -332,11 +375,11 @@ class CoordPopup(ModalView):
         if "background_image_spinner" not in self.ids:
             return
         app = App.get_running_app()
-        model = app.model if app is not None else ""
+        model = app.session.model if app is not None else ""
         matching = filter_background_images(
             self.builtin_background_image_files, self.custom_background_image_files, model
         )
-        saved_image = Config.get("carvera", "background_image")
+        saved_image = Config.get("carvera", "background_image", fallback="")
         selected, persist = select_background_image(saved_image, matching)
         spinner = self.ids.background_image_spinner
         self._suppress_background_image_config_write = not persist
@@ -351,8 +394,7 @@ class CoordPopup(ModalView):
 
     def update_background_image(self, filename):
         if not self._suppress_background_image_config_write:
-            Config.set("carvera", "background_image", filename)
-            Config.write()
+            config_write_one("carvera", "background_image", filename)
 
         if filename != "None":
             old_source = os.path.join(_BUILTIN_BACKGROUND_DIR, filename)
@@ -412,7 +454,7 @@ class CoordPopup(ModalView):
 
         # init origin popup
         origin_anchor = self.config["origin"]["anchor"]
-        if origin_anchor == 2 and not App.get_running_app().has_anchor2:
+        if origin_anchor == 2 and not App.get_running_app().session.has_anchor2:
             origin_anchor = 1
             self.config["origin"]["anchor"] = 1
         self.origin_popup.cbx_anchor1.active = origin_anchor == 1
@@ -474,8 +516,8 @@ class CoordPopup(ModalView):
 
     def load_origin_label(self):
         app = App.get_running_app()
-        name, wcox, wcoy, rotation = app.root.controller.startWCSOrigin()
-        if app.has_4axis:
+        name, wcox, wcoy, rotation = app.session.controller.startWCSOrigin()
+        if app.session.has_4axis:
             self.lb_origin.text = "(%g, %g) " % (
                 round(wcox - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4),
                 round(wcoy - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4),
@@ -483,7 +525,7 @@ class CoordPopup(ModalView):
         else:
             laser_x = CNC.vars["laser_module_offset_x"] if CNC.vars["lasermode"] else 0.0
             laser_y = CNC.vars["laser_module_offset_y"] if CNC.vars["lasermode"] else 0.0
-            if self.config["origin"]["anchor"] == 2 and app.has_anchor2:
+            if self.config["origin"]["anchor"] == 2 and app.session.has_anchor2:
                 self.lb_origin.text = "(%g, %g) " % (
                     round(wcox + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4),
                     round(wcoy + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4),
@@ -495,7 +537,7 @@ class CoordPopup(ModalView):
                 ) + tr._("from Anchor1")
         self.lb_origin.text = name + ": " + self.lb_origin.text
         self.start_wcs = name
-        if app.has_4axis and abs(rotation) >= 0.001:
+        if app.session.has_4axis and abs(rotation) >= 0.001:
             self.rotation_warning = tr._(
                 "%s is rotated by %g°. Rotary jobs normally run unrotated; keep it only if the rotation was measured for the rotary axis."
             ) % (name, round(rotation, 3))
@@ -511,7 +553,7 @@ class CoordPopup(ModalView):
 
     def load_zprobe_label(self):
         app = App.get_running_app()
-        if app.has_4axis:
+        if app.session.has_4axis:
             self.lb_zprobe.text = "(%g, %g) " % (
                 round(CNC.vars["anchor1_x"] + CNC.vars["rotation_offset_x"] - 3, 4),
                 round(CNC.vars["anchor1_y"] + CNC.vars["rotation_offset_y"], 4),
@@ -551,14 +593,17 @@ class CoordPopup(ModalView):
                 + "%g " % (round(self.config["leveling"]["yp_offset"], 4))
             )
 
+    def _visible_session(self):
+        return visible_machine(App.get_running_app())
+
     def _zprobe_controls_allowed(self):
-        app = App.get_running_app()
-        lasering = bool(app and getattr(app, "lasering", False))
+        machine = self._visible_session()
+        lasering = bool(machine and getattr(machine, "lasering", False))
         return self.mode in ("Run", "ZProbe", "Leveling") and not lasering
 
     def on_zprobe_checkbox(self, active):
-        app = App.get_running_app()
-        has_4axis = bool(app and getattr(app, "has_4axis", False))
+        machine = self._visible_session()
+        has_4axis = bool(machine and getattr(machine, "has_4axis", False))
         allowed = self._zprobe_controls_allowed()
         self.lb_zprobe.disabled = not active or not allowed
         self.btn_zprobe.disabled = not active or has_4axis or not allowed
@@ -568,8 +613,8 @@ class CoordPopup(ModalView):
         self.toggle_config()
 
     def on_leveling_checkbox(self, active):
-        app = App.get_running_app()
-        has_4axis = bool(app and getattr(app, "has_4axis", False))
+        machine = self._visible_session()
+        has_4axis = bool(machine and getattr(machine, "has_4axis", False))
         leveling_allowed = self.mode in ("Run", "Leveling") and not has_4axis
         self.lb_leveling.disabled = not active or not leveling_allowed
         self.btn_leveling.disabled = not active or not leveling_allowed

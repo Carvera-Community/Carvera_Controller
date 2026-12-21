@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import platform
 import sys
+from pathlib import Path
 
 from .models import Release, ReleaseAsset
 
 PLATFORM_WINDOWS = "windows"
+PLATFORM_WINDOWS_MSI = "windows-msi"
 PLATFORM_MACOS_INTEL = "macos-intel"
 PLATFORM_MACOS_APPLE = "macos-apple"
 PLATFORM_LINUX_X64 = "linux-x64"
@@ -18,6 +20,7 @@ PLATFORM_UNKNOWN = "unknown"
 
 _CONTROLLER_SUFFIXES = {
     PLATFORM_WINDOWS: ("-windows-x64.exe",),
+    PLATFORM_WINDOWS_MSI: ("-windows-x64.msi",),
     PLATFORM_MACOS_INTEL: ("-intel.dmg",),
     PLATFORM_MACOS_APPLE: ("-applesilicon.dmg",),
     PLATFORM_LINUX_X64: ("-x86_64.appimage",),
@@ -26,11 +29,25 @@ _CONTROLLER_SUFFIXES = {
 }
 
 
+def is_msi_install() -> bool:
+    """True when running from the MSI install rather than the portable exe.
+
+    The portable exe is a PyInstaller onefile build, which unpacks itself into a
+    temporary folder (``sys._MEIPASS``) on every launch. The MSI installs the onedir
+    build, whose files sit in ``_internal`` next to the exe.
+    """
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if not getattr(sys, "frozen", False) or not bundle_dir:
+        return False
+    return Path(bundle_dir).resolve().parent == Path(sys.executable).resolve().parent
+
+
 def detect_platform(
     *,
     sys_platform: str | None = None,
     machine: str | None = None,
     kivy_platform: str | None = None,
+    msi: bool | None = None,
 ) -> str:
     """Return a stable platform key used to pick a Controller asset."""
     kivy = (kivy_platform or "").lower()
@@ -43,6 +60,8 @@ def detect_platform(
     cpu = (machine or platform.machine() or "").lower()
 
     if plat.startswith("win"):
+        if msi if msi is not None else is_msi_install():
+            return PLATFORM_WINDOWS_MSI
         return PLATFORM_WINDOWS
     if plat == "darwin":
         if cpu in {"arm64", "aarch64"}:

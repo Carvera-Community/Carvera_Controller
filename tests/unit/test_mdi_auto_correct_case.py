@@ -113,7 +113,7 @@ def _root(widget):
 
 
 def test_send_cmd_corrects_case_when_enabled():
-    from carveracontroller.main import Makera, MDITextInput
+    from carveracontroller.main import MachineSession, MDITextInput
 
     widget = MDITextInput()
     root = _root(widget)
@@ -124,14 +124,14 @@ def test_send_cmd_corrects_case_when_enabled():
         patch("carveracontroller.main.hide_mdi_intellisense"),
         patch("carveracontroller.main.Clock.schedule_once"),
     ):
-        Makera.send_cmd(root)
+        MachineSession.send_cmd(root)
 
     sent = root.controller.executeCommand.call_args[0][0]
     assert sent == "G0 X10 F1"
 
 
 def test_send_cmd_does_not_correct_case_when_disabled():
-    from carveracontroller.main import Makera, MDITextInput
+    from carveracontroller.main import MachineSession, MDITextInput
 
     widget = MDITextInput()
     root = _root(widget)
@@ -142,14 +142,14 @@ def test_send_cmd_does_not_correct_case_when_disabled():
         patch("carveracontroller.main.hide_mdi_intellisense"),
         patch("carveracontroller.main.Clock.schedule_once"),
     ):
-        Makera.send_cmd(root)
+        MachineSession.send_cmd(root)
 
     sent = root.controller.executeCommand.call_args[0][0]
     assert sent == "g0 X10"
 
 
 def test_send_cmd_corrects_multiline():
-    from carveracontroller.main import Makera, MDITextInput
+    from carveracontroller.main import MachineSession, MDITextInput
 
     widget = MDITextInput()
     root = _root(widget)
@@ -160,7 +160,7 @@ def test_send_cmd_corrects_multiline():
         patch("carveracontroller.main.hide_mdi_intellisense"),
         patch("carveracontroller.main.Clock.schedule_once"),
     ):
-        Makera.send_cmd(root)
+        MachineSession.send_cmd(root)
 
     sent = root.controller.executeCommand.call_args[0][0]
     assert sent.split("\n") == ["G0 X10 F1", "M3 S1000"]

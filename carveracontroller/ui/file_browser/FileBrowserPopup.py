@@ -25,6 +25,8 @@ from kivy.uix.label import Label
 from kivy.uix.modalview import ModalView
 
 from carveracontroller import Utils
+from carveracontroller.config_store import config_write_one
+from carveracontroller.connections import visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.action_button import PopupActionButton
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
@@ -48,6 +50,7 @@ from .sources import (
     device_tab_path_display,
     download_dest_tooltip,
     group_and_sort_entries,
+    is_editable_gcode_name,
     is_gcode_machine_dir,
     is_ios_platform,
     is_local_preview,
@@ -65,6 +68,7 @@ from .thumbnail import (
     local_cache_key,
     machine_cache_key,
     thumbnail_cache_for_app,
+    thumbnails_enabled,
 )
 
 
@@ -185,12 +189,14 @@ class FileBrowserPopup(ModalView):
         super().on_open()
         self._bind_list_events()
         app = App.get_running_app()
-        if app is not None and not self._bound_app:
-            app.bind(
+        machine = visible_machine(app)
+        if machine is not None and not self._bound_app and hasattr(machine, "bind"):
+            machine.bind(
                 selected_remote_filename=self._on_job_changed,
                 selected_local_filename=self._on_job_changed,
                 state=self._on_app_state,
             )
+            self._bound_machine = machine
             self._bound_app = True
         Window.bind(size=self._on_window_size)
         self.set_compact_from_window()
@@ -198,9 +204,21 @@ class FileBrowserPopup(ModalView):
 
     def on_dismiss(self):
         Window.unbind(size=self._on_window_size)
+        self._unbind_app()
         self._remember_device_dir()
         self._remember_machine_dir()
         return super().on_dismiss()
+
+    def _unbind_app(self):
+        machine = getattr(self, "_bound_machine", None)
+        if machine is not None and self._bound_app:
+            machine.unbind(
+                selected_remote_filename=self._on_job_changed,
+                selected_local_filename=self._on_job_changed,
+                state=self._on_app_state,
+            )
+        self._bound_machine = None
+        self._bound_app = False
 
     def open_for_jobs(self):
         self.firmware_mode = False
@@ -215,7 +233,9 @@ class FileBrowserPopup(ModalView):
         if last in (LOCATION_DEVICE, LOCATION_MACHINE):
             self.location = last
         else:
-            self.location = LOCATION_MACHINE if app is not None and app.state != "N/A" else LOCATION_DEVICE
+            self.location = (
+                LOCATION_MACHINE if app is not None and visible_machine(app).state != "N/A" else LOCATION_DEVICE
+            )
         self._restore_device_dir()
         self._restore_machine_dir()
         self._prune_missing_selection()
@@ -420,6 +440,15 @@ class FileBrowserPopup(ModalView):
         if makera is not None:
             makera.check_and_save_to_device()
 
+    def on_edit(self):
+        makera = _makera()
+        if makera is None:
+            return
+        if self.location == LOCATION_DEVICE:
+            makera.open_local_file_editor()
+            return
+        makera.open_machine_file_editor()
+
     def on_rename(self):
         makera = _makera()
         if makera is not None:
@@ -440,8 +469,8 @@ class FileBrowserPopup(ModalView):
         makera = _makera()
         if app is None or makera is None:
             return
-        app.selected_local_filename = ""
-        app.selected_remote_filename = ""
+        visible_machine(app).selected_local_filename = ""
+        visible_machine(app).selected_remote_filename = ""
         makera.clear_selection()
         self._rebuild_list()
         self._sync_chrome()
@@ -472,11 +501,11 @@ class FileBrowserPopup(ModalView):
         makera = _makera()
         if app is None or makera is None:
             return
-        if app.state == "N/A":
+        if visible_machine(app).state == "N/A":
             self._rebuild_list(reset_scroll=True)
             self._sync_chrome()
             return
-        if app.state != "Idle":
+        if visible_machine(app).state != "Idle":
             self._rebuild_list(reset_scroll=True)
             self._sync_chrome()
             return
@@ -532,8 +561,7 @@ class FileBrowserPopup(ModalView):
     def _persist_location(self):
         if not Config.has_section("carvera"):
             return
-        Config.set("carvera", CONFIG_LAST_LOCATION, self.location)
-        Config.write()
+        config_write_one("carvera", CONFIG_LAST_LOCATION, self.location)
 
     def _on_window_size(self, *_args):
         self.set_compact_from_window()
@@ -556,14 +584,16 @@ class FileBrowserPopup(ModalView):
         if app is None:
             return ""
         if self.location == LOCATION_MACHINE:
-            return app.selected_remote_filename or ""
-        return app.selected_local_filename or ""
+            return visible_machine(app).selected_remote_filename or ""
+        return visible_machine(app).selected_local_filename or ""
 
     def _current_is_preview(self) -> bool:
         app = App.get_running_app()
         if app is None:
             return False
-        return is_local_preview(app.selected_remote_filename or "", app.selected_local_filename or "")
+        return is_local_preview(
+            visible_machine(app).selected_remote_filename or "", visible_machine(app).selected_local_filename or ""
+        )
 
     def _thumbnail_cache(self):
         app = App.get_running_app()
@@ -574,7 +604,7 @@ class FileBrowserPopup(ModalView):
     def _fill_entry_thumbnails(self, entries: list) -> None:
         for entry in entries:
             entry["thumbnail"] = ""
-        if self.firmware_mode:
+        if self.firmware_mode or not thumbnails_enabled():
             return
         cache = self._thumbnail_cache()
         if cache is None:
@@ -604,7 +634,13 @@ class FileBrowserPopup(ModalView):
             entry["thumbnail"] = result.image_path or ""
 
     def _schedule_local_thumbnail_extract(self) -> None:
-        if self.firmware_mode or self.location != LOCATION_DEVICE:
+        if self.firmware_mode or self.location != LOCATION_DEVICE or not thumbnails_enabled():
+            return
+        self._start_local_thumbnail_extract()
+
+    def _start_local_thumbnail_extract(self) -> None:
+        """Scan the current local folder. Caller decides whether the device tab is showing."""
+        if self.firmware_mode or not thumbnails_enabled():
             return
         cache = self._thumbnail_cache()
         if cache is None:
@@ -619,24 +655,33 @@ class FileBrowserPopup(ModalView):
             daemon=True,
         ).start()
 
+    def apply_thumbnail_preferences(self, *, previews_toggled_on: bool, previews_enabled: bool) -> None:
+        """Refresh the open list after the thumbnail settings change."""
+        if not previews_enabled:
+            self._thumb_gen += 1
+        elif previews_toggled_on:
+            self._start_local_thumbnail_extract()
+        self._rebuild_list()
+
     def _extract_local_thumbnails(self, gen: int, directory: str, entries: list, cache) -> None:
         changed = False
-        for entry in entries:
-            if gen != self._thumb_gen:
-                return
-            if entry.get("is_dir"):
-                continue
-            path = entry.get("path") or ""
-            if not is_gcode_path(path):
-                continue
-            size = int(entry.get("size") or 0)
-            mtime = entry.get("date")
-            key = local_cache_key(path)
-            if cache.lookup(key, size, mtime).hit:
-                continue
-            cache.ingest_file(path, key, size, mtime)
-            changed = True
-        if changed:
+        with cache.defer_index_writes():
+            for entry in entries:
+                if gen != self._thumb_gen or not thumbnails_enabled():
+                    break
+                if entry.get("is_dir"):
+                    continue
+                path = entry.get("path") or ""
+                if not is_gcode_path(path):
+                    continue
+                size = int(entry.get("size") or 0)
+                mtime = entry.get("date")
+                key = local_cache_key(path)
+                if cache.lookup(key, size, mtime).hit:
+                    continue
+                cache.ingest_file(path, key, size, mtime)
+                changed = True
+        if changed and gen == self._thumb_gen and thumbnails_enabled():
             Clock.schedule_once(lambda *_: self._on_local_thumbnails_ready(gen, directory), 0)
 
     def _on_local_thumbnails_ready(self, gen: int, directory: str) -> None:
@@ -674,6 +719,21 @@ class FileBrowserPopup(ModalView):
         if reset_scroll:
             rv.scroll_y = 1
         Clock.schedule_once(lambda *_: self._refresh_list_view(reset_scroll=reset_scroll), 0)
+
+    def _refresh_row_selection(self) -> None:
+        """Update the highlight on the rows already shown."""
+        rv = self.ids.get("file_list")
+        if rv is None or not rv.data:
+            return
+        highlight = os.path.normpath(self._highlight_path) if self._highlight_path else ""
+        multi = bool(self.multi_select_mode and self._multi_select_allowed())
+        selected = {os.path.normpath(path) for path in self._selected_paths() if path}
+        for row in rv.data:
+            raw_path = row.get("path") or ""
+            path = os.path.normpath(raw_path) if raw_path else ""
+            row["selected"] = (not multi) and bool(highlight) and path == highlight
+            row["checked"] = bool(path) and path in selected
+        self._refresh_list_view()
 
     def _refresh_list_view(self, *_args, reset_scroll: bool = False):
         rv = self.ids.get("file_list")
@@ -752,14 +812,14 @@ class FileBrowserPopup(ModalView):
         self._apply_selected_paths([path])
         if self.location == LOCATION_MACHINE:
             self.selected_machine_filesize = intsize
-        self._rebuild_list()
+        self._refresh_row_selection()
         self._last_range_index = self._index_for_path(path)
         self._sync_chrome()
 
     def _on_select_row(self, path: str, _kind: str, intsize: int):
         if self._highlight_path == path:
             self._clear_list_selection()
-            self._rebuild_list()
+            self._refresh_row_selection()
             self._sync_chrome()
             return
         self._select_file(path, intsize)
@@ -952,16 +1012,19 @@ class FileBrowserPopup(ModalView):
 
     def _action_state(self) -> ActionState:
         app = App.get_running_app()
-        connected = app is not None and app.state != "N/A"
-        idle = app is not None and app.state == "Idle"
+        connected = app is not None and visible_machine(app).state != "N/A"
+        idle = app is not None and visible_machine(app).state == "Idle"
         paths = self._selected_paths()
         highlight = self.selected_device_file if self.location == LOCATION_DEVICE else self.selected_machine_file
         file_count = sum(1 for path in paths if path and not self._path_is_dir(path))
         if self.multi_select_mode:
             selected_is_file = False
+            selected_is_editable_gcode = False
             selected_count = len(paths)
         else:
             selected_is_file = bool(highlight) and not self._path_is_dir(highlight)
+            highlight_name = os.path.basename(highlight) if highlight else ""
+            selected_is_editable_gcode = selected_is_file and is_editable_gcode_name(highlight_name)
             selected_count = len(paths) or (1 if highlight else 0)
             if selected_is_file and file_count == 0:
                 file_count = 1
@@ -972,6 +1035,7 @@ class FileBrowserPopup(ModalView):
             machine_connected=connected,
             machine_idle=idle,
             selected_is_file=selected_is_file,
+            selected_is_editable_gcode=selected_is_editable_gcode,
             selected_count=selected_count,
             multi_select_mode=self.multi_select_mode,
             selected_file_count=file_count,
@@ -988,7 +1052,7 @@ class FileBrowserPopup(ModalView):
         self.sort_button_text = self._sort_label()
         self.curr_dir_name = os.path.basename(self.device_dir if self.location == LOCATION_DEVICE else self.machine_dir)
         self.device_tab_path = device_tab_path_display(self.device_dir)
-        connected = app is not None and app.state != "N/A"
+        connected = app is not None and visible_machine(app).state != "N/A"
         self.machine_tab_path = machine_tab_path_display(self.machine_dir, connected=connected, translate=tr._)
         self._rebuild_footer(state)
         self._sync_tool_buttons(state)
@@ -999,8 +1063,8 @@ class FileBrowserPopup(ModalView):
             self.job_badge_text = ""
             self.can_clear_job = False
             return
-        remote = app.selected_remote_filename if app else ""
-        local = app.selected_local_filename if app else ""
+        remote = visible_machine(app).selected_remote_filename if app else ""
+        local = visible_machine(app).selected_local_filename if app else ""
         filename, badge, can_clear = current_file_banner(remote, local, translate=tr._)
         self.job_filename = filename
         self.job_badge_text = badge
@@ -1010,10 +1074,10 @@ class FileBrowserPopup(ModalView):
         if self.location != LOCATION_MACHINE or self.firmware_mode:
             self.listing_banner_text = ""
             return
-        if app is None or app.state == "N/A":
+        if app is None or visible_machine(app).state == "N/A":
             self.listing_banner_text = ""
             return
-        if app.state != "Idle":
+        if visible_machine(app).state != "Idle":
             self.listing_banner_text = tr._("Listing is paused while the machine is busy")
             return
         self.listing_banner_text = ""
@@ -1024,7 +1088,7 @@ class FileBrowserPopup(ModalView):
             self.show_list = False
             self.empty_state_text = tr._("Use Browse to pick a file on this device.")
             return
-        if self.location == LOCATION_MACHINE and (app is None or app.state == "N/A"):
+        if self.location == LOCATION_MACHINE and (app is None or visible_machine(app).state == "N/A"):
             self.show_empty_state = True
             self.show_list = False
             self.empty_state_text = tr._("Connect to browse files on the machine")
@@ -1119,6 +1183,10 @@ class FileBrowserPopup(ModalView):
         bar = self.ids.get("footer_actions")
         if bar is None:
             return
+        for child in list(bar.children):
+            close = getattr(child, "close_tooltip", None)
+            if callable(close):
+                close()
         bar.clear_widgets()
         for key in ("file_preview_btn", "file_upload_select_btn"):
             if key in self.ids:
@@ -1170,6 +1238,14 @@ class FileBrowserPopup(ModalView):
                     self.on_download,
                     icon="data/download.png",
                     tooltip=self._download_dest_tooltip(),
+                )
+            )
+        if state.show_edit:
+            bar.add_widget(
+                self._footer_btn(
+                    tr._("Edit"),
+                    self.on_edit,
+                    icon="data/file-code-outline.png",
                 )
             )
         if state.show_rename:
@@ -1245,8 +1321,12 @@ class FileBrowserPopup(ModalView):
 
 
 def _makera():
-    app = App.get_running_app()
-    return None if app is None else app.root
+    """The connection on screen.
+
+    The window root forwards public names only. Session methods such as the
+    machine connection key have to be read from the session itself.
+    """
+    return visible_machine(App.get_running_app())
 
 
 if "FileBrowserLocationTab" not in Factory.classes:

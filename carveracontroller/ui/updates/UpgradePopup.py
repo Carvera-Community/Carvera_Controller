@@ -18,6 +18,8 @@ from kivy.uix.modalview import ModalView
 from kivy.uix.recycleview.views import RecycleDataViewBehavior
 from kivy.utils import platform as kivy_platform
 
+from carveracontroller.config_store import config_write_one
+from carveracontroller.connections import session_machine_model, visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.action_button import PopupActionButton
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
@@ -117,16 +119,19 @@ class UpgradePopup(ModalView):
         super().on_open()
         Window.bind(size=self._on_window_size)
         app = App.get_running_app()
-        if app is not None:
-            app.bind(state=self._on_app_state, model=self._on_app_state)
+        machine = visible_machine(app)
+        if machine is not None and hasattr(machine, "bind"):
+            machine.bind(state=self._on_app_state, model=self._on_app_state)
+            self._bound_machine = machine
         self.set_compact_from_window()
         self._sync_chrome()
 
     def on_dismiss(self):
         Window.unbind(size=self._on_window_size)
-        app = App.get_running_app()
-        if app is not None:
-            app.unbind(state=self._on_app_state, model=self._on_app_state)
+        machine = getattr(self, "_bound_machine", None)
+        if machine is not None:
+            machine.unbind(state=self._on_app_state, model=self._on_app_state)
+        self._bound_machine = None
         return super().on_dismiss()
 
     def set_tab(self, tab: str):
@@ -377,7 +382,7 @@ class UpgradePopup(ModalView):
 
     def _machine_connected(self) -> bool:
         app = App.get_running_app()
-        return app is not None and app.state != "N/A"
+        return app is not None and visible_machine(app).state != "N/A"
 
     def _firmware_actions(self):
         snapshot = self._snapshot
@@ -385,12 +390,12 @@ class UpgradePopup(ModalView):
         app = App.get_running_app()
         makera = _makera()
         connected = self._machine_connected()
-        idle = app is not None and app.state == "Idle"
+        idle = app is not None and visible_machine(app).state == "Idle"
         transferring = bool(
             makera is not None and (getattr(makera, "uploading", False) or getattr(makera, "downloading", False))
         )
         backup_supported = kivy_platform not in ("android", "ios")
-        machine_model = getattr(app, "model", "") if app is not None else ""
+        machine_model = session_machine_model(visible_machine(app)) if app is not None else ""
         return firmware_actions(
             release,
             connected=connected,
@@ -495,10 +500,7 @@ def _config_flag(key: str, default: bool) -> bool:
 
 
 def _set_config_flag(key: str, value: bool) -> None:
-    if not Config.has_section("carvera"):
-        Config.add_section("carvera")
-    Config.set("carvera", key, "1" if value else "0")
-    Config.write()
+    config_write_one("carvera", key, "1" if value else "0")
 
 
 def _current_version_text(current: str, *, missing: str) -> str:

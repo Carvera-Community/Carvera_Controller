@@ -1,3 +1,4 @@
+#:import widget_session carveracontroller.connections.widget_session
 #:import tr carveracontroller.__main__.tr
 #:import digitize_v carveracontroller.Utils.digitize_v
 #:import feature_switch_card_height carveracontroller.ui.config_run.feature_switch_card_height
@@ -299,9 +300,9 @@
                             BoxLayout:
                                 id: vacuum_switch_row
                                 size_hint_y: None
-                                height: dp(36) if app.model == 'C1' else 0
-                                opacity: 1 if app.model == 'C1' else 0
-                                disabled: app.model != 'C1'
+                                height: dp(36) if app.session.model == 'C1' else 0
+                                opacity: 1 if app.session.model == 'C1' else 0
+                                disabled: app.session.model != 'C1'
                                 Label:
                                     text: tr._("Auto Vacuum")
                                     halign: 'left'
@@ -315,13 +316,13 @@
                                     width: dp(80)
                                     active: True if root.vacuummode == 1 else False
                                     on_active:
-                                        app.root.update_control('vacuum_mode', self.active)
+                                        widget_session(self).update_control('vacuum_mode', self.active)
                             BoxLayout:
                                 id: extout_switch_row
                                 size_hint_y: None
-                                height: dp(36) if (app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.2.0")) else 0
-                                opacity: 1 if (app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.2.0")) else 0
-                                disabled: not (app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.2.0"))
+                                height: dp(36) if (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0")) else 0
+                                opacity: 1 if (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0")) else 0
+                                disabled: not (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0"))
                                 Label:
                                     text: tr._("Auto Ext. Out")
                                     halign: 'left'
@@ -338,13 +339,13 @@
                                     active: True if root.extoutmode == 1 else False
                                     on_active:
                                         if self.set_flag: self.set_flag = False
-                                        else: app.root.update_control('extout_mode', self.active)
+                                        else: widget_session(self).update_control('extout_mode', self.active)
                             BoxLayout:
                                 id: autoblow_switch_row
                                 size_hint_y: None
-                                height: dp(36) if app.model == 'Z1' else 0
-                                opacity: 1 if app.model == 'Z1' else 0
-                                disabled: app.model != 'Z1'
+                                height: dp(36) if app.session.model == 'Z1' else 0
+                                opacity: 1 if app.session.model == 'Z1' else 0
+                                disabled: app.session.model != 'Z1'
                                 Label:
                                     text: tr._("Auto Blow")
                                     halign: 'left'
@@ -361,13 +362,13 @@
                                     active: True if root.autoblowmode == 1 else False
                                     on_active:
                                         if self.set_flag: self.set_flag = False
-                                        else: app.root.update_control('autoblow_mode', self.active)
+                                        else: widget_session(self).update_control('autoblow_mode', self.active)
                             BoxLayout:
                                 id: autobedclean_switch_row
                                 size_hint_y: None
-                                height: dp(36) if app.model == 'Z1' else 0
-                                opacity: 1 if app.model == 'Z1' else 0
-                                disabled: app.model != 'Z1'
+                                height: dp(36) if app.session.model == 'Z1' else 0
+                                opacity: 1 if app.session.model == 'Z1' else 0
+                                disabled: app.session.model != 'Z1'
                                 Label:
                                     text: tr._("Auto Bed Clean")
                                     halign: 'left'
@@ -384,13 +385,13 @@
                                     active: True if root.autobedcleanmode == 1 else False
                                     on_active:
                                         if self.set_flag: self.set_flag = False
-                                        else: app.root.update_control('autobedclean_mode', self.active)
+                                        else: widget_session(self).update_control('autobedclean_mode', self.active)
                             BoxLayout:
                                 id: ionizer_switch_row
                                 size_hint_y: None
-                                height: dp(36) if app.model == 'Z1' else 0
-                                opacity: 1 if app.model == 'Z1' else 0
-                                disabled: app.model != 'Z1'
+                                height: dp(36) if app.session.model == 'Z1' else 0
+                                opacity: 1 if app.session.model == 'Z1' else 0
+                                disabled: app.session.model != 'Z1'
                                 Label:
                                     text: tr._("Ionizer")
                                     halign: 'left'
@@ -407,13 +408,13 @@
                                     active: True if root.ionizermode == 1 else False
                                     on_active:
                                         if self.set_flag: self.set_flag = False
-                                        else: app.root.update_control('ionizer_mode', self.active)
+                                        else: widget_session(self).update_control('ionizer_mode', self.active)
                             BoxLayout:
                                 id: timelapse_switch_row
                                 size_hint_y: None
-                                height: dp(36) if app.model == 'Z1' else 0
-                                opacity: 1 if app.model == 'Z1' else 0
-                                disabled: app.model != 'Z1'
+                                height: dp(36) if app.session.model == 'Z1' else 0
+                                opacity: 1 if app.session.model == 'Z1' else 0
+                                disabled: app.session.model != 'Z1'
                                 Label:
                                     text: tr._("Auto Timelapse")
                                     halign: 'left'
@@ -430,7 +431,7 @@
                                     active: True if root.timelapsemode == 1 else False
                                     on_active:
                                         if self.set_flag: self.set_flag = False
-                                        else: app.root.update_control('timelapse_record', self.active)
+                                        else: widget_session(self).update_control('timelapse_record', self.active)
                     CoordSetupCard:
                         id: origin_card
                         title_text: tr._(" Work Origin")
@@ -473,21 +474,21 @@
                         dot_rgba: app.theme.map_work_area
                         show_summary: False
                         show_config: False
-                        section_disabled: (root.mode != 'Run' and root.mode != 'Margin') or app.lasering
+                        section_disabled: (root.mode != 'Run' and root.mode != 'Margin') or app.session.lasering
                     CoordSetupCard:
                         id: zprobe_card
                         title_text: tr._(' Auto Z Probe')
                         dot_rgba: app.theme.map_zprobe
-                        section_disabled: (root.mode != 'Run' and root.mode != 'ZProbe' and root.mode != 'Leveling') or app.lasering
-                        summary_blocked: (root.mode != 'Run' and root.mode != 'ZProbe' and root.mode != 'Leveling') or app.lasering
-                        config_blocked: (root.mode != 'Run' and root.mode != 'ZProbe' and root.mode != 'Leveling') or app.lasering or app.has_4axis
+                        section_disabled: (root.mode != 'Run' and root.mode != 'ZProbe' and root.mode != 'Leveling') or app.session.lasering
+                        summary_blocked: (root.mode != 'Run' and root.mode != 'ZProbe' and root.mode != 'Leveling') or app.session.lasering
+                        config_blocked: (root.mode != 'Run' and root.mode != 'ZProbe' and root.mode != 'Leveling') or app.session.lasering or app.session.has_4axis
                     CoordSetupCard:
                         id: leveling_card
                         title_text: tr._(' Auto Leveling')
                         dot_rgba: app.theme.map_leveling
-                        section_disabled: (root.mode != 'Run' and root.mode != 'Leveling') or app.has_4axis or app.lasering
-                        summary_blocked: (root.mode != 'Run' and root.mode != 'Leveling') or app.has_4axis
-                        config_blocked: (root.mode != 'Run' and root.mode != 'Leveling') or app.has_4axis
+                        section_disabled: (root.mode != 'Run' and root.mode != 'Leveling') or app.session.has_4axis or app.session.lasering
+                        summary_blocked: (root.mode != 'Run' and root.mode != 'Leveling') or app.session.has_4axis
+                        config_blocked: (root.mode != 'Run' and root.mode != 'Leveling') or app.session.has_4axis
                     CoordSetupCard:
                         id: resume_card
                         title_text: tr._(" Resume File")
@@ -519,8 +520,8 @@
                 primary: True
                 on_release:
                     root.dismiss()
-                    if root.mode == 'Run': app.root.play(app.selected_remote_filename, root.txt_startline.text if root.cbx_startline.active else None)
-                    else: app.root.apply()
-                    app.root.content.transition.direction = 'right'
-                    app.root.content.current = 'File'
-                    app.root.cmd_manager.current = 'gcode_cmd_page'
+                    if root.mode == 'Run': widget_session(self).play(app.session.selected_remote_filename, root.txt_startline.text if root.cbx_startline.active else None)
+                    else: widget_session(self).apply()
+                    widget_session(self).content.transition.direction = 'right'
+                    widget_session(self).content.current = 'File'
+                    widget_session(self).cmd_manager.current = 'gcode_cmd_page'
