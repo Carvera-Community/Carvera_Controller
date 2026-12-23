@@ -340,6 +340,7 @@ class Controller:
         buffer=False,
         auto_level_offsets=None,
         upcoming_tool=0,
+        pcb_job=None,
     ):
         if not (margin or zprobe or leveling or goto_origin):
             return
@@ -373,6 +374,8 @@ class Controller:
                 j,
                 h,
             )
+            if pcb_job:
+                cmd += f"Q{pcb_job}"
         if goto_origin:
             cmd = cmd + "P1"
             # Include the first tool number so firmware can do tool change/TLO before going to origin
@@ -785,8 +788,10 @@ class Controller:
     def resumeCommand(self):
         self.executeCommand("resume\n")
 
-    def playCommand(self, filename, has_ocodes=False):
+    def playCommand(self, filename, has_ocodes=False, pcb_job=None):
         flag = " -O" if has_ocodes else ""
+        if pcb_job:
+            flag += f" -Q{pcb_job}"
         play_command = "play %s%s\n" % (filename.replace(" ", "\x01"), flag)
         if "\\" in filename:
             play_command = "play %s%s\n" % ("/".join(filename.split("\\")).replace(" ", "\x01"), flag)

@@ -442,7 +442,18 @@
             size_hint_y: None
             height: dp(44)
             spacing: dp(8)
-            Widget:
+            BoxLayout:
+                opacity: 1 if root.mode == 'Run' and app.model == 'C1' else 0
+                disabled: not self.opacity or not root.cbx_leveling.active or app.has_4axis or app.lasering
+                CheckBox:
+                    id: pcb_review
+                    size_hint_x: None
+                    width: dp(40)
+                    on_disabled: self.active = False if self.disabled else self.active
+                Label:
+                    text: tr._('PCB probe and review')
+                    text_size: self.size
+                    valign: 'middle'
             PopupActionButton:
                 size_hint_y: None
                 height: dp(40)
@@ -460,7 +471,7 @@
                 primary: True
                 on_release:
                     root.dismiss()
-                    if root.mode == 'Run': app.root.play(app.selected_remote_filename, root.txt_startline.text if root.cbx_startline.active else None)
+                    if root.mode == 'Run': app.root.play(app.selected_remote_filename, root.txt_startline.text if root.cbx_startline.active else None, pcb_review.active)
                     else: app.root.apply()
                     app.root.content.transition.direction = 'right'
                     app.root.content.current = 'File'

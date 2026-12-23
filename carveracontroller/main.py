@@ -173,7 +173,12 @@ from carveracontroller.addons.stock.stock_defaults import (
 from carveracontroller.addons.stock.stock_estimate import auto_stock_for_loaded_file, header_stock_usable
 from carveracontroller.addons.stock.ui.StockSettingsPopup import StockSettingsPopup
 from carveracontroller.documentation import resolve_documentation_url
-from carveracontroller.serial_listeners import dispatch_serial_line
+from carveracontroller.pcb_review import PcbRun
+from carveracontroller.serial_listeners import (
+    dispatch_serial_line,
+    register_serial_listener,
+    unregister_serial_listener,
+)
 from carveracontroller.timelapse import format_timelapse_status, timelapse_is_recording
 from carveracontroller.ui.config_run import CoordPopup
 from carveracontroller.ui.file_browser import FileBrowserPopup
@@ -1237,10 +1242,10 @@ class AutoLevelPopup(ModalView):
         y_steps = int(self.sp_y_points.text)
         self.lb_min_x.text = "{:.2f}".format(CNC.vars["xmin"])
         self.lb_max_x.text = "{:.2f}".format(CNC.vars["xmax"])
-        self.lb_step_x.text = "{:.2f}".format((CNC.vars["xmax"] - CNC.vars["xmin"]) * 1.0 / x_steps)
+        self.lb_step_x.text = "{:.2f}".format((CNC.vars["xmax"] - CNC.vars["xmin"]) / max(1, x_steps - 1))
         self.lb_min_y.text = "{:.2f}".format(CNC.vars["ymin"])
         self.lb_max_y.text = "{:.2f}".format(CNC.vars["ymax"])
-        self.lb_step_y.text = "{:.2f}".format((CNC.vars["ymax"] - CNC.vars["ymin"]) * 1.0 / y_steps)
+        self.lb_step_y.text = "{:.2f}".format((CNC.vars["ymax"] - CNC.vars["ymin"]) / max(1, y_steps - 1))
 
     def init_and_open(self, execute=False):
         self.execute = execute
@@ -3619,7 +3624,92 @@ class Makera(RelativeLayout):
         self.message_popup.open()
 
     # -----------------------------------------------------------------------
-    def play(self, file_name, start_line):
+    _pcb_run = None
+    _pcb_popup = None
+
+    def abort_file(self):
+        run = self._pcb_run
+        if run and run.ready and not run.reviewing:
+            # The synchronous G32 loop services realtime halt during motion.
+            # A text abort waits for the main loop to return.
+            self._finish_pcb_review(run)
+            self.controller.estopCommand()
+        else:
+            self._finish_pcb_review(run)
+            self.controller.abortCommand()
+
+    def _finish_pcb_review(self, run, approve=False, abort=False):
+        if run is None or run is not self._pcb_run:
+            return
+        self._pcb_run = None
+        unregister_serial_listener(self._pcb_listener)
+        if self._pcb_popup:
+            self._pcb_popup.dismiss()
+            self._pcb_popup = None
+        if approve and run.reviewing:
+            self.controller.executeCommand(f"M376.1 Q{run.job}")
+        elif abort and run.ready:
+            self.controller.abortCommand()
+
+    def _pcb_timeout(self, run, _dt):
+        if self._pcb_run is run and not run.ready:
+            self._finish_pcb_review(run)
+            self.show_message_popup(tr._("No PCB firmware response. Job was not started."), False)
+
+    def _pcb_line(self, kind, line):
+        run = self._pcb_run
+        if not run:
+            return
+        if line.startswith(("Halt Happened", "Aborted ", "Disconnected ", "File not found:", "ERROR:")):
+            self._finish_pcb_review(run)
+            return
+        ready = run.ready
+        try:
+            message = run.receive(line)
+        except ValueError:
+            self._finish_pcb_review(run, abort=True)
+            self.show_message_popup(tr._("Incomplete or invalid PCB map. Job aborted."), False)
+            return
+        if not ready and run.ready:
+            app = App.get_running_app()
+            if (
+                run.filename != app.selected_remote_filename
+                or not self.coord_config["leveling"]["active"]
+                or app.model != "C1"
+                or app.has_4axis
+                or app.lasering
+                or tutorial_blocks_motion()
+            ):
+                self._finish_pcb_review(run)
+                return
+            self._queue_play(run.filename, None, run.job)
+        elif message:
+            popup = self._pcb_popup = ConfirmPopup()
+            popup.size_hint = (0.9, 0.85)
+            popup.pos_hint = {"center_x": 0.5, "center_y": 0.5}
+            popup.lb_title.text = tr._("Review PCB height map before milling")
+            popup.lb_content.text = message
+            popup.confirm = partial(self._finish_pcb_review, run, approve=True)
+            popup.cancel = partial(self._finish_pcb_review, run, abort=True)
+            popup.open()
+
+    def play(self, file_name, start_line, pcb_review=False):
+        if tutorial_blocks_motion() or self._pcb_run:
+            return
+        if pcb_review:
+            app = App.get_running_app()
+            config = self.coord_config["leveling"]
+            if start_line or not config["active"] or app.model != "C1" or app.has_4axis or app.lasering:
+                self.show_message_popup(tr._("PCB review requires a C1 leveling run from the beginning."), False)
+                return
+            run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"])
+            self._pcb_listener = register_serial_listener(self._pcb_line)
+            Clock.schedule_once(partial(self._pcb_timeout, run), 5)
+            self.controller.executeCommand(f"M376 Q{run.job}")
+            return
+        self._queue_play(file_name, start_line)
+
+    def _queue_play(self, file_name, start_line, pcb_job=None):
         if tutorial_blocks_motion():
             return
         # stop review play first
@@ -3629,17 +3719,17 @@ class Makera(RelativeLayout):
         # without feed moves, or inside the path area without margin, Z probe or leveling)
         self.controller.liftToClearance(buffer=True)
         # apply and play
-        self.apply(True)
+        self.apply(True, pcb_job)
         # play file
         CNC.vars["playedseconds"] = 0
         if start_line:
             # Show confirmation dialog for beta resume playback feature
             self.open_resume_playback_confirm_popup(file_name, start_line)
         else:
-            self.controller.playCommand(file_name, has_ocodes=self.file_has_ocodes)
+            self.controller.playCommand(file_name, has_ocodes=self.file_has_ocodes, pcb_job=pcb_job)
 
     # -----------------------------------------------------------------------
-    def apply(self, buffer=False):
+    def apply(self, buffer=False, pcb_job=None):
         if tutorial_blocks_motion():
             return
         app = App.get_running_app()
@@ -3692,6 +3782,7 @@ class Makera(RelativeLayout):
                 self.coord_config["leveling"]["yp_offset"],
             ],
             self.upcoming_tool,
+            pcb_job=pcb_job,
         )
 
         # change back to last tool if needed
@@ -7210,6 +7301,7 @@ class Makera(RelativeLayout):
                 # update status
                 self.status_data_view.main_text = app.state
                 if app.state == NOT_CONNECTED:
+                    self._finish_pcb_review(self._pcb_run)
                     self.status_data_view.minr_text = tr._("disconnect")
                     self.status_drop_down.btn_connect_usb.disabled = False
                     self.status_drop_down.btn_connect_wifi.disabled = False

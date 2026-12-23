@@ -373,6 +373,11 @@
       "type": "gcode",
       "description": "Same as G32. Probe a grid and enable bed compensation until reset or M370.",
       "parameters": {
+        "Q": {
+          "required": false,
+          "description": "C1 PCB mode. Use Q1 for a standalone scan or the matching job ID. Omit for single touches.",
+          "default": null
+        },
         "X": {
           "required": false,
           "description": "Grid start X.",
@@ -422,6 +427,11 @@
       "type": "gcode",
       "description": "Same as G31. Probe a grid and enable bed compensation until reset or M370.",
       "parameters": {
+        "Q": {
+          "required": false,
+          "description": "C1 PCB mode. Use Q1 for a standalone scan or the matching job ID. Omit for single touches.",
+          "default": null
+        },
         "X": {
           "required": false,
           "description": "Grid start X.",
@@ -1485,6 +1495,28 @@
       "type": "mcode",
       "description": "Print the current bed-leveling grid to the console.",
       "parameters": {}
+    },
+    "M376": {
+      "type": "mcode",
+      "description": "Check C1 PCB review support. Returns PCB READY and the supplied ID.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "Job ID from 1 to 999999.",
+          "default": null
+        }
+      }
+    },
+    "M376.1": {
+      "type": "mcode",
+      "description": "Approve the pending C1 PCB grid for the matching job and enable compensation.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "Job ID from 1 to 999999.",
+          "default": null
+        }
+      }
     },
     "M380": {
       "type": "mcode",
@@ -3122,6 +3154,11 @@
       "type": "mcode",
       "description": "Controller automation: Runs one or more of these: margin, Z-probe, and/or auto-level from a path origin.",
       "parameters": {
+        "Q": {
+          "required": false,
+          "description": "C1 PCB job ID matching play -Q. Requires XYABIJH.",
+          "default": null
+        },
         "X": {
           "required": true,
           "description": "Path origin X.",
@@ -4356,6 +4393,11 @@
       "type": "shell",
       "description": "Play a G-code file. The machine must be homed.",
       "parameters": {
+        "-Q": {
+          "required": false,
+          "description": "C1 PCB job ID (1 to 999999). Require a fresh validated and approved grid before file motion.",
+          "default": null
+        },
         "file": {
           "required": true,
           "description": "Path to the file.",
