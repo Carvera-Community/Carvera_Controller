@@ -1534,14 +1534,14 @@ class Controller:
             else:
                 self._vars()["target_tool"] = -1
             if len(d["T"]) > 3:
-                self._vars()["target_collet_type"] = int(d["T"][3])
+                self._vars()["target_collet_size"] = float(d["T"][3])
             else:
-                self._vars()["target_collet_type"] = 0
+                self._vars()["target_collet_size"] = 0
         else:
             self._vars()["tool"] = -1
             self._vars()["tlo"] = 0.0
             self._vars()["target_tool"] = -1
-            self._vars()["target_collet_type"] = 0
+            self._vars()["target_collet_size"] = 0
         if "W" in d:
             self._vars()["wpvoltage"] = float(d["W"][0])
         if "L" in d:

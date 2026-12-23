@@ -101,12 +101,13 @@ def _optional_float(widget, default: float) -> float:
 def _m6_collet_pairs():
     return [
         ("", None),
-        (tr._("3 mm"), 1),
-        (tr._('1/8" (3.175 mm)'), 2),
-        (tr._("4 mm"), 3),
-        (tr._("6 mm"), 4),
-        (tr._('1/4" (6.35 mm)'), 5),
-        (tr._("8 mm"), 6),
+        (tr._("2 mm"), 2.0),
+        (tr._("3 mm"), 3.0),
+        (tr._('1/8" (3.175 mm)'), 3.175),
+        (tr._("4 mm"), 4.0),
+        (tr._("6 mm"), 6.0),
+        (tr._('1/4" (6.35 mm)'), 6.35),
+        (tr._("8 mm"), 8.0),
     ]
 
 
@@ -600,7 +601,7 @@ class FacingWizardPopup(ModalView):
     def _build_probe_to_facing_transition(self) -> str:
         """
         Tool change after Z probe, before facing.
-        Default: M6 … C1 with optional collet S and optional repeat count R.
+        Default: M6 … C1 with optional collet K and optional repeat count R.
         If any setter offset (X/Y/Z) is given: M6 followed by M491
         """
         self._ensure_wizard_lists()
@@ -612,10 +613,10 @@ class FacingWizardPopup(ModalView):
         except ValueError:
             raise ValueError(tr._("Facing tool T must be a number (e.g. 1, 2, ...)."))
 
-        s_val = None
+        collet = None
         for label, code in self._m6_collet_pairs_list:
             if self.ids.spn_m6_collet.text == label:
-                s_val = code
+                collet = code
                 break
 
         ox = self._opt_float_field(self.ids.txt_m491_x)
@@ -634,8 +635,8 @@ class FacingWizardPopup(ModalView):
                 raise ValueError(tr._("TLO repeats must be at least 1."))
 
         parts = ["M6", "T%d" % t_int]
-        if s_val is not None:
-            parts.append("S%d" % s_val)
+        if collet is not None:
+            parts.append("K%s" % ("%.3f" % collet).rstrip("0").rstrip("."))
 
         if has_setter_offsets:
             parts.append("C0")

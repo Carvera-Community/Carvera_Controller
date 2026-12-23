@@ -5431,15 +5431,15 @@ class MachineSession(RelativeLayout):
         if self.confirm_popup.showing:
             return
         target_tool = self._format_target_tool_text()
-        target_collet_type = CNC.vars["target_collet_type"]
-        target_collet_type_text = ["Undefined", "3mm", '1/8"', "4mm", "6mm", '1/4"', "8mm"]
+        target_collet_size = CNC.vars["target_collet_size"]
+        target_collet_size_text = ("%g mm" % target_collet_size) if target_collet_size else ""
 
         app = App.get_running_app()
         if self.has_atc:
             # target is valid tool
             if CNC.vars["target_tool"] != -1:
                 if CNC.vars["tool"] == -1:
-                    if target_collet_type == 0:
+                    if target_collet_size == 0:
                         self.confirm_popup.lb_title.text = tr._("Manual toolchange")
                         self.confirm_popup.lb_content.text = (
                             tr._("Insert tool: ")
@@ -5450,7 +5450,7 @@ class MachineSession(RelativeLayout):
                         self.confirm_popup.lb_title.text = tr._("Manual toolchange")
                         self.confirm_popup.lb_content.text = (
                             tr._("Change to collet: ")
-                            + "%s\n" % (target_collet_type_text[target_collet_type])
+                            + "%s\n" % (target_collet_size_text)
                             + tr._("Insert tool: ")
                             + "%s\n" % (target_tool)
                             + tr._("Then press ' Confirm' or main button to clamp.\n")
@@ -5467,7 +5467,7 @@ class MachineSession(RelativeLayout):
                         "Please hold the current tool and press ' Confirm' or main button to proceed"
                     )
                 else:
-                    if target_collet_type == 0:
+                    if target_collet_size == 0:
                         self.confirm_popup.lb_title.text = tr._("Confirm empty")
                         self.confirm_popup.lb_content.text = tr._(
                             "When the collet is empty press ' Confirm' or main button to proceed"
@@ -5476,7 +5476,7 @@ class MachineSession(RelativeLayout):
                         self.confirm_popup.lb_title.text = tr._("Confirm empty")
                         self.confirm_popup.lb_content.text = (
                             tr._("Change to collet: ")
-                            + "%s\n" % (target_collet_type_text[target_collet_type])
+                            + "%s\n" % (target_collet_size_text)
                             + tr._("When the collet is changed and empty press ' Confirm' or main button to proceed")
                         )
         else:

@@ -40,7 +40,7 @@ def connected_idle_state():
     CNC.vars["tool"] = 1
     CNC.vars["tlo"] = 35.0
     CNC.vars["target_tool"] = -1
-    CNC.vars["target_collet_type"] = 0
+    CNC.vars["target_collet_size"] = 0
     # Feed and spindle
     CNC.vars["curfeed"] = 0.0
     CNC.vars["curspindle"] = 0.0
