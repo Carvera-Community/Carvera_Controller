@@ -1500,6 +1500,11 @@
       "type": "mcode",
       "description": "Check C1 PCB review support. Returns PCB READY and the supplied ID.",
       "parameters": {
+        "R": {
+          "required": false,
+          "description": "R1 requests the point recovery capability in the reply.",
+          "default": null
+        },
         "Q": {
           "required": true,
           "description": "Job ID from 1 to 999999.",
@@ -1514,6 +1519,90 @@
         "Q": {
           "required": true,
           "description": "Job ID from 1 to 999999.",
+          "default": null
+        }
+      }
+    },
+    "M376.2": {
+      "type": "mcode",
+      "description": "Apply the displayed reference-relative estimate at the held PCB point and validate again.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M376.3": {
+      "type": "mcode",
+      "description": "Recheck the original PCB reference and retry suspect points.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M376.4": {
+      "type": "mcode",
+      "description": "Return wireless T0 to the charging holder while keeping playback held.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M376.5": {
+      "type": "mcode",
+      "description": "Pick up and calibrate T0 after charging, then retry suspect PCB points.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
           "default": null
         }
       }
@@ -3154,6 +3243,11 @@
       "type": "mcode",
       "description": "Controller automation: Runs one or more of these: margin, Z-probe, and/or auto-level from a path origin.",
       "parameters": {
+        "U": {
+          "required": false,
+          "description": "U1 with a matching PCB job enables operator recovery of suspect grid points.",
+          "default": null
+        },
         "Q": {
           "required": false,
           "description": "C1 PCB job ID matching play -Q. Requires XYABIJH.",

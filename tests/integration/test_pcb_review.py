@@ -49,8 +49,8 @@ def test_missing_firmware_response(job, monkeypatch):
     run = root._pcb_run
     root._pcb_line(0, "PCB READY 0")
     root._pcb_timeout(run, 5)
-    root._pcb_line(0, f"PCB READY {run.job}")
-    assert sent == [f"M376 Q{run.job}"]
+    root._pcb_line(0, f"PCB READY {run.job} R1")
+    assert sent == [f"M376 Q{run.job} R1"]
     assert root._pcb_run is None
 
 
@@ -60,8 +60,8 @@ def test_review(job, decision, monkeypatch):
     monkeypatch.setattr(root, "show_message_popup", lambda *_: None)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    assert sent == [f"M376 Q{token}"]
-    dispatch_serial_line(0, f"PCB READY {token}")
+    assert sent == [f"M376 Q{token} R1"]
+    dispatch_serial_line(0, f"PCB READY {token} R1")
     pump_frames(2)
     assert any(f"Q{token}" in line and "M495" in line for line in sent)
     assert sent[-1].endswith(f" -Q{token}\n")
@@ -95,7 +95,7 @@ def test_abort_during_synchronous_probe(job, monkeypatch):
     monkeypatch.setattr(root.controller, "executeRealtime", sent.append)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    root._pcb_line(0, f"PCB READY {token}")
+    root._pcb_line(0, f"PCB READY {token} R1")
     root.abort_file()
     assert sent[-1] == 0x18
     assert root._pcb_run is None
@@ -106,7 +106,7 @@ def test_stale_or_duplicate_points(job, monkeypatch):
     monkeypatch.setattr(root, "show_message_popup", lambda *_: None)
     root.play("/sd/copper.nc", None, True)
     run = root._pcb_run
-    root._pcb_line(0, f"PCB READY {run.job}")
+    root._pcb_line(0, f"PCB READY {run.job} R1")
     root._pcb_line(0, "PCB POINT 0 0 0.5")
     assert not run.points
     root._pcb_line(0, f"PCB POINT {run.job} 0 0.0")
@@ -128,3 +128,64 @@ def test_config_run_pcb_opt_in(job):
     checkbox.active = True
     popup.cbx_leveling.active = False
     assert checkbox.disabled and not checkbox.active
+
+
+def start_repair(job, estimate="0.1925"):
+    root, sent = job
+    root.play("/sd/copper.nc", None, True)
+    token = root._pcb_run.job
+    root._pcb_line(0, f"PCB READY {token}")  # older firmware cannot hold for recovery
+    assert len(sent) == 1
+    root._pcb_line(0, f"PCB READY {token} R1")
+    assert any(f"Q{token}U1" in line and "M495" in line for line in sent)
+    dispatch_serial_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 -0.7050 {estimate}")
+    pump_frames(3)
+    popup = root._pcb_popup
+    assert popup.choosing and "66.184" in popup.details
+    assert not root._pcb_run.reviewing
+    return token, popup
+
+
+@pytest.mark.parametrize("action", [2, 3, 4])
+def test_repair_before_review(job, action):
+    root, sent = job
+    token, popup = start_repair(job)
+    assert "+0.1925" in popup.details
+    popup.choose(action)
+    assert sent[-1] == f"M376.{action} Q{token} I42 R1"
+    assert not popup.choosing
+    if action == 2:
+        root._pcb_line(0, f"PCB ESTIMATED {token} 42 0.1925")
+    elif action == 4:
+        popup.choose(5)
+        assert sent[-1].startswith("M376.4")
+        root._pcb_line(0, f"PCB DOCKED {token} 41 1")
+        assert not popup.docked
+        root._pcb_line(0, f"PCB DOCKED {token} 42 1")
+        assert popup.docked
+        assert not popup.ids.pickup.disabled
+        popup.choose(5)
+        assert sent[-1] == f"M376.5 Q{token} I42 R1"
+    for i in range(54):
+        root._pcb_line(0, f"PCB POINT {token} {i} 0.1925")
+    root._pcb_line(0, f"PCB REVIEW {token} 9 6 0.012 0.013 1 2")
+    assert not any("M376.1" in line for line in sent)
+    assert ("Estimated" in root._pcb_popup.lb_content.text) == (action == 2)
+    root._pcb_popup.confirm()
+    assert sent[-1] == f"M376.1 Q{token}"
+
+
+def test_repeated_bad_point_keeps_job_held(job):
+    root, sent = job
+    token, popup = start_repair(job, "nan")
+    assert popup.ids.estimate.disabled
+    popup.choose(2)
+    assert sent[-1].startswith("play ")
+    popup.choose(3)
+    root._pcb_line(0, f"PCB REPAIR {token} 42 2 66.184 40.355 0.0120 nan 0.1900")
+    root._pcb_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 nan 0.1910")
+    assert popup.choosing and "0.1900" in popup.details
+    assert not popup.ids.estimate.disabled
+    popup.cancel()
+    assert sent[-1] == "abort\n"
+    assert root._pcb_run is None

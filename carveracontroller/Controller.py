@@ -375,7 +375,7 @@ class Controller:
                 h,
             )
             if pcb_job:
-                cmd += f"Q{pcb_job}"
+                cmd += f"Q{pcb_job}U1"
         if goto_origin:
             cmd = cmd + "P1"
             # Include the first tool number so firmware can do tool change/TLO before going to origin

@@ -1566,6 +1566,63 @@
                     root.dismiss()
                     root.confirm()
 
+<PcbRepairPopup>:
+    size_hint: 0.84, 0.80
+    auto_dismiss: False
+    BoxLayout:
+        orientation: 'vertical'
+        padding: dp(18)
+        spacing: dp(8)
+        Label:
+            text: tr._('PCB scan paused · Check this point')
+            bold: True
+            font_size: '20sp'
+            size_hint_y: None
+            height: dp(38)
+        Label:
+            text: root.details
+            text_size: self.width, None
+            halign: 'center'
+            size_hint_y: 2
+        Label:
+            text: root.voltage
+            size_hint_y: None
+            height: dp(26)
+        Label:
+            text: root.status
+            text_size: self.width, None
+            halign: 'center'
+        BoxLayout:
+            size_hint_y: None
+            height: dp(48) if root.choosing else 0
+            opacity: 1 if root.choosing else 0
+            disabled: not root.choosing
+            spacing: dp(8)
+            Button:
+                id: estimate
+                text: tr._('Use estimate')
+                disabled: not root.has_estimate
+                on_release: root.choose(2)
+            Button:
+                text: tr._('Retry now')
+                on_release: root.choose(3)
+            Button:
+                text: tr._('Park to charge')
+                on_release: root.choose(4)
+        Button:
+            id: pickup
+            text: tr._('Pick up probe and retry')
+            size_hint_y: None
+            height: dp(48) if root.docked else 0
+            opacity: 1 if root.docked else 0
+            disabled: not root.docked
+            on_release: root.choose(5)
+        Button:
+            text: tr._('Abort job')
+            size_hint_y: None
+            height: dp(44)
+            on_release: root.cancel()
+
 <UnlockPopup>:
     lb_title: lb_title
     lb_content: lb_content

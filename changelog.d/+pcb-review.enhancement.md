@@ -1,1 +1,1 @@
-Optional three-touch PCB leveling with operator map approval on supported original Carvera firmware
+Original Carvera PCB probing can pause for a reference-based estimate or a selective retry, including after docking and recharging the wireless probe. Milling requires final map approval.

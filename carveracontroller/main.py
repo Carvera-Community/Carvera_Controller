@@ -173,7 +173,7 @@ from carveracontroller.addons.stock.stock_defaults import (
 from carveracontroller.addons.stock.stock_estimate import auto_stock_for_loaded_file, header_stock_usable
 from carveracontroller.addons.stock.ui.StockSettingsPopup import StockSettingsPopup
 from carveracontroller.documentation import resolve_documentation_url
-from carveracontroller.pcb_review import PcbRun
+from carveracontroller.pcb_review import PcbRepairPopup, PcbRun
 from carveracontroller.serial_listeners import (
     dispatch_serial_line,
     register_serial_listener,
@@ -3629,7 +3629,7 @@ class Makera(RelativeLayout):
 
     def abort_file(self):
         run = self._pcb_run
-        if run and run.ready and not run.reviewing:
+        if run and run.ready and not run.reviewing and run.state not in ("point", "docked"):
             # The synchronous G32 loop services realtime halt during motion.
             # A text abort waits for the main loop to return.
             self._finish_pcb_review(run)
@@ -3654,7 +3654,12 @@ class Makera(RelativeLayout):
     def _pcb_timeout(self, run, _dt):
         if self._pcb_run is run and not run.ready:
             self._finish_pcb_review(run)
-            self.show_message_popup(tr._("No PCB firmware response. Job was not started."), False)
+            self.show_message_popup(
+                tr._(
+                    "PCB recovery support was not confirmed. Check the firmware version and connection. Job not started."
+                ),
+                False,
+            )
 
     def _pcb_line(self, kind, line):
         run = self._pcb_run
@@ -3683,7 +3688,15 @@ class Makera(RelativeLayout):
                 self._finish_pcb_review(run)
                 return
             self._queue_play(run.filename, None, run.job)
+        elif message == "repair":
+            if self._pcb_popup:
+                self._pcb_popup.refresh()
+            else:
+                self._pcb_popup = PcbRepairPopup(run, self.controller, self.abort_file)
+                self._pcb_popup.open()
         elif message:
+            if self._pcb_popup:
+                self._pcb_popup.dismiss()
             popup = self._pcb_popup = ConfirmPopup()
             popup.size_hint = (0.9, 0.85)
             popup.pos_hint = {"center_x": 0.5, "center_y": 0.5}
@@ -3705,7 +3718,7 @@ class Makera(RelativeLayout):
             run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"])
             self._pcb_listener = register_serial_listener(self._pcb_line)
             Clock.schedule_once(partial(self._pcb_timeout, run), 5)
-            self.controller.executeCommand(f"M376 Q{run.job}")
+            self.controller.executeCommand(f"M376 Q{run.job} R1")
             return
         self._queue_play(file_name, start_line)
 
