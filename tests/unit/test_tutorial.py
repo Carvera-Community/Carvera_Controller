@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from kivy.base import EventLoop
 from kivy.config import Config
 from kivy.core.window import Window
+from kivy.metrics import dp
 
 from carveracontroller.CNC import CNC
 from carveracontroller.Controller import Controller
@@ -377,8 +378,12 @@ def test_welcome_doc_link_opens_from_its_on_screen_position():
     try:
         overlay.body.markup = True
         overlay.body.text = f"Docs [ref={DOCS_URL}][color=#32a4ce][u]{DOCS_URL}[/u][/color][/ref]"
-        overlay.card.pos = (300, 220)
-        overlay.card.size = (480, 260)
+        # The card's children (header, button row, padding, spacing) are all
+        # dp-sized, so the card box itself must be dp-sized too: at a 2x
+        # density the fixed children outgrow a raw-pixel 260px height and
+        # collapse body_scroll to zero.
+        overlay.card.pos = (dp(300), dp(220))
+        overlay.card.size = (dp(480), dp(260))
         for _ in range(8):
             EventLoop.idle()
         overlay._sync_body_width()
@@ -469,10 +474,10 @@ def test_step_text_scrolls_back_to_the_top():
 def test_help_menu_offers_documentation_then_the_tour():
     from kivy.uix.dropdown import DropDown
 
-    from carveracontroller.main import Makera
+    from carveracontroller.main import MachineSession
 
     menu_text = (_ROOT / "carveracontroller" / "makera.kv").read_text(encoding="utf-8")
-    assert "app.root.open_help_menu(self)" in menu_text
+    assert "widget_session(self).open_help_menu(self)" in menu_text
     assert "text: 'Guided tour'" not in menu_text
 
     menu = DropDown()
@@ -482,10 +487,10 @@ def test_help_menu_offers_documentation_then_the_tour():
         open_online_docs=Mock(),
         tutorial=SimpleNamespace(open_from_menu=Mock()),
     )
-    root._open_docs_from_help_menu = lambda *_args: Makera._open_docs_from_help_menu(root, *_args)
-    root._open_tour_from_help_menu = lambda *_args: Makera._open_tour_from_help_menu(root, *_args)
+    root._open_docs_from_help_menu = lambda *_args: MachineSession._open_docs_from_help_menu(root, *_args)
+    root._open_tour_from_help_menu = lambda *_args: MachineSession._open_tour_from_help_menu(root, *_args)
     with patch.object(DropDown, "open"):
-        Makera.open_help_menu(root, object())
+        MachineSession.open_help_menu(root, object())
     labels = [child.text for child in reversed(menu.container.children)]
     assert labels == ["Documentation", "Guided tour"]
 

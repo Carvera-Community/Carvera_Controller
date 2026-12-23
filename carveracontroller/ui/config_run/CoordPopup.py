@@ -21,6 +21,7 @@ from kivy.uix.modalview import ModalView
 
 from carveracontroller.CNC import CNC
 from carveracontroller.config_store import config_write_many, config_write_one
+from carveracontroller.connections import visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
 from carveracontroller.ui.popups.set_position import (
@@ -242,9 +243,9 @@ class CoordPopup(ModalView):
                     self.builtin_background_image_files.append(filename.replace(".png", ""))
 
         Clock.schedule_once(self.populate_spinner, 0)
-        app = App.get_running_app()
-        if app is not None:
-            app.bind(model=self._on_machine_model_changed)
+        machine = visible_machine(App.get_running_app())
+        if machine is not None and hasattr(machine, "model"):
+            machine.bind(model=self._on_machine_model_changed)
         self.set_compact_from_window()
 
     def on_kv_post(self, base_widget):
@@ -304,9 +305,11 @@ class CoordPopup(ModalView):
         app = App.get_running_app()
         if app is None:
             return
-        community_extout = bool(app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.2.0"))
-        z1 = app.model == "Z1"
-        show_vacuum = app.model == "C1"
+        community_extout = bool(
+            app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0")
+        )
+        z1 = app.session.model == "Z1"
+        show_vacuum = app.session.model == "C1"
         _set_feature_row(self.ids.vacuum_switch_row, show_vacuum)
         _set_feature_row(self.ids.extout_switch_row, community_extout)
         _set_feature_row(self.ids.autoblow_switch_row, z1)
@@ -342,7 +345,7 @@ class CoordPopup(ModalView):
         if "background_image_spinner" not in self.ids:
             return
         app = App.get_running_app()
-        model = app.model if app is not None else ""
+        model = app.session.model if app is not None else ""
         matching = filter_background_images(
             self.builtin_background_image_files, self.custom_background_image_files, model
         )
@@ -419,7 +422,7 @@ class CoordPopup(ModalView):
 
         # init origin popup
         origin_anchor = self.config["origin"]["anchor"]
-        if origin_anchor == 2 and not App.get_running_app().has_anchor2:
+        if origin_anchor == 2 and not App.get_running_app().session.has_anchor2:
             origin_anchor = 1
             self.config["origin"]["anchor"] = 1
         self.origin_popup.cbx_anchor1.active = origin_anchor == 1
@@ -481,7 +484,7 @@ class CoordPopup(ModalView):
 
     def load_origin_label(self):
         app = App.get_running_app()
-        if app.has_4axis:
+        if app.session.has_4axis:
             self.lb_origin.text = "(%g, %g) " % (
                 round(CNC.vars["wcox"] - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4),
                 round(CNC.vars["wcoy"] - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4),
@@ -489,7 +492,7 @@ class CoordPopup(ModalView):
         else:
             laser_x = CNC.vars["laser_module_offset_x"] if CNC.vars["lasermode"] else 0.0
             laser_y = CNC.vars["laser_module_offset_y"] if CNC.vars["lasermode"] else 0.0
-            if self.config["origin"]["anchor"] == 2 and app.has_anchor2:
+            if self.config["origin"]["anchor"] == 2 and app.session.has_anchor2:
                 self.lb_origin.text = "(%g, %g) " % (
                     round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4),
                     round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4),
@@ -503,7 +506,7 @@ class CoordPopup(ModalView):
 
     def load_zprobe_label(self):
         app = App.get_running_app()
-        if app.has_4axis:
+        if app.session.has_4axis:
             self.lb_zprobe.text = "(%g, %g) " % (
                 round(CNC.vars["anchor1_x"] + CNC.vars["rotation_offset_x"] - 3, 4),
                 round(CNC.vars["anchor1_y"] + CNC.vars["rotation_offset_y"], 4),
@@ -543,14 +546,17 @@ class CoordPopup(ModalView):
                 + "%g " % (round(self.config["leveling"]["yp_offset"], 4))
             )
 
+    def _visible_session(self):
+        return visible_machine(App.get_running_app())
+
     def _zprobe_controls_allowed(self):
-        app = App.get_running_app()
-        lasering = bool(app and getattr(app, "lasering", False))
+        machine = self._visible_session()
+        lasering = bool(machine and getattr(machine, "lasering", False))
         return self.mode in ("Run", "ZProbe", "Leveling") and not lasering
 
     def on_zprobe_checkbox(self, active):
-        app = App.get_running_app()
-        has_4axis = bool(app and getattr(app, "has_4axis", False))
+        machine = self._visible_session()
+        has_4axis = bool(machine and getattr(machine, "has_4axis", False))
         allowed = self._zprobe_controls_allowed()
         self.lb_zprobe.disabled = not active or not allowed
         self.btn_zprobe.disabled = not active or has_4axis or not allowed
@@ -560,8 +566,8 @@ class CoordPopup(ModalView):
         self.toggle_config()
 
     def on_leveling_checkbox(self, active):
-        app = App.get_running_app()
-        has_4axis = bool(app and getattr(app, "has_4axis", False))
+        machine = self._visible_session()
+        has_4axis = bool(machine and getattr(machine, "has_4axis", False))
         leveling_allowed = self.mode in ("Run", "Leveling") and not has_4axis
         self.lb_leveling.disabled = not active or not leveling_allowed
         self.btn_leveling.disabled = not active or not leveling_allowed

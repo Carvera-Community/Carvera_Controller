@@ -1,3 +1,4 @@
+#:import widget_session carveracontroller.connections.widget_session
 #:import tr carveracontroller.__main__.tr
 #:import HEADER_HEIGHT carveracontroller.ui.GcodeColorSchemePanel.HEADER_HEIGHT
 #:import PANEL_BOTTOM_PADDING carveracontroller.ui.GcodeColorSchemePanel.PANEL_BOTTOM_PADDING
@@ -14,9 +15,9 @@
     orientation: 'vertical'
     size_hint: None, None
     width: dp(270)
-    height: 0 if not app.show_gcode_ctl_bar else (HEADER_HEIGHT + PANEL_BOTTOM_PADDING + legend_scroll.height)
-    opacity: 1 if app.show_gcode_ctl_bar else 0
-    disabled: not app.show_gcode_ctl_bar or (app.selected_remote_filename == '' and app.selected_local_filename == '')
+    height: 0 if not app.session.show_gcode_ctl_bar else (HEADER_HEIGHT + PANEL_BOTTOM_PADDING + legend_scroll.height)
+    opacity: 1 if app.session.show_gcode_ctl_bar else 0
+    disabled: not app.session.show_gcode_ctl_bar or (app.session.selected_remote_filename == '' and app.session.selected_local_filename == '')
     # Sit inside the viewer, clear of the corner, and follow the panel's own size.
     pos_hint: {}
     x: self.parent.right - self.width - dp(8) if self.parent else 0
@@ -60,7 +61,7 @@
             valign: 'middle'
             padding: [0, 0, dp(14), 0]
             on_text:
-                app.root.on_gcode_color_scheme_changed(self.text)
+                widget_session(self).on_gcode_color_scheme_changed(self.text)
             canvas.after:
                 Color:
                     rgba: app.theme.text_muted if not self.disabled else app.theme.text_disabled
@@ -78,7 +79,7 @@
             active: root.any_visible
             disabled: root.disabled
             on_release:
-                app.root.toggle_gcode_visibility_all()
+                widget_session(self).toggle_gcode_visibility_all()
     ScrollView:
         id: legend_scroll
         size_hint_y: None

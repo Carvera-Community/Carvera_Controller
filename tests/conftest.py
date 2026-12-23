@@ -93,6 +93,10 @@ def alarm_state(connected_idle_state):
     CNC.vars["halt_reason"] = 2
     CNC.vars["alarm_message"] = "Hard limit triggered"
     yield
+    # connected_idle_state restores state/color, but these alarm-only keys
+    # would otherwise leak into later tests.
+    CNC.vars["halt_reason"] = 1
+    CNC.vars["alarm_message"] = ""
 
 
 @pytest.fixture

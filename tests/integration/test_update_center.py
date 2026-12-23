@@ -1,9 +1,16 @@
 """Smoke the Update Center tabs at normal and compact window sizes."""
 
+import pytest
 from kivy.config import Config
 from kivy.core.window import Window
+from kivy.graphics import Color
 from kivy.metrics import dp
+from kivy.uix.popup import Popup
 
+from carveracontroller.addons.config_history import ConfigHistory
+from carveracontroller.ui.config_history import ConfigHistoryPopup
+from carveracontroller.ui.config_history.ConfigHistoryPopup import ConfigHistoryRow
+from carveracontroller.ui.LocalFilePicker import LocalFilePickerProgress
 from carveracontroller.ui.updates.UpgradePopup import UpdateNotesRow, _measure_note_height
 from carveracontroller.updater.config import CONFIG_INCLUDE_PRERELEASES
 from carveracontroller.updater.github import FetchResult, parse_release
@@ -132,6 +139,116 @@ def test_update_center_tabs_normal_and_compact(kivy_app, connected_idle_state):
         assert popup.active_tab == "controller"
     finally:
         popup.dismiss()
+        pump_frames(5)
+
+
+def test_firmware_config_history_lists_current_machine_and_exports(kivy_app, monkeypatch, tmp_path):
+    machine = kivy_app.session
+    popup = machine.upgrade_popup
+    history = ConfigHistory(tmp_path / "app-data")
+    cache = tmp_path / "downloaded.txt"
+    previous = b"# recover this version\r\nsetting 100\r\n"
+    for key, contents in (
+        ("one", previous),
+        ("one", b"setting 200\n"),
+        ("two", b"other machine\n"),
+    ):
+        cache.write_bytes(contents)
+        history.record(key, cache)
+
+    active_key = ["one"]
+    monkeypatch.setattr(kivy_app, "config_history", history)
+    monkeypatch.setattr(machine, "machine_config_history_key", lambda: active_key[0])
+    monkeypatch.setattr(
+        machine,
+        "_confirmed_config_snapshot",
+        (getattr(machine.controller, "thread", None), "one", history.snapshots("one")[0]),
+        raising=False,
+    )
+    monkeypatch.setattr(machine, "state", "Run")
+    messages = []
+    monkeypatch.setattr(machine, "show_message_popup", lambda message, _disabled: messages.append(message))
+
+    def show_history():
+        buttons = {child.btn_text: child for child in popup.ids.footer_actions.children}
+        assert buttons["Back up machine configuration…"].disabled
+        assert not buttons["Config history"].disabled
+        buttons["Config history"].dispatch("on_release")
+        pump_frames(8)
+        return next(child for child in Window.children if isinstance(child, ConfigHistoryPopup))
+
+    popup.open()
+    try:
+        popup.set_tab("firmware")
+        dialog = show_history()
+        snapshots = dialog.ids.snapshots
+        assert dialog.collide_point(*snapshots.pos), "The history list starts outside the dialog"
+        assert dialog.collide_point(snapshots.right, snapshots.top)
+        assert [row["snapshot"].path.read_bytes() for row in snapshots.data] == [
+            b"setting 200\n",
+            previous,
+        ]
+        assert all(row["timestamp"] for row in snapshots.data)
+        assert [row["badge"] for row in snapshots.data] == ["Current", ""]
+        assert any(
+            getattr(child, "text", "") == "Current"
+            for item in snapshots.walk()
+            if isinstance(item, ConfigHistoryRow)
+            for child in item.children
+        )
+        row = next(
+            item
+            for item in snapshots.walk()
+            if isinstance(item, ConfigHistoryRow) and item.snapshot.path.read_bytes() == previous
+        )
+        save = next(child for child in row.children if getattr(child, "btn_text", "") == "Save…")
+        assert snapshots.collide_point(*save.to_window(*save.center))
+        save.dispatch("on_release")
+        pump_frames(8)
+        picker = next(
+            child for child in Window.children if isinstance(child, Popup) and child.title == "Save config snapshot"
+        )
+        chooser = picker.content.ids.fc
+        chooser._show_progress()
+        progress = next(child for child in chooser.children if isinstance(child, LocalFilePickerProgress))
+        fill = next(instruction for instruction in progress.canvas.before.children if isinstance(instruction, Color))
+        assert fill.rgba == pytest.approx(kivy_app.theme.panel_inset)
+        chooser._hide_progress()
+        chooser.path = str(tmp_path)
+        assert picker.content.ids.ti_filename.text == "config.txt"
+        destination = tmp_path / "config.txt"
+        destination.write_bytes(b"existing")
+        picker.content.ids.btn_confirm.dispatch("on_release")
+        assert destination.read_bytes() == b"existing"
+        machine.confirm_popup.confirm()
+        assert destination.read_bytes() == previous
+        assert messages == ["Config snapshot saved."]
+        machine.confirm_popup.dismiss(animation=False)
+        dialog.dismiss(animation=False)
+
+        active_key[0] = "two"
+        dialog = show_history()
+        assert [row["snapshot"].path.read_bytes() for row in dialog.ids.snapshots.data] == [b"other machine\n"]
+        assert [row["badge"] for row in dialog.ids.snapshots.data] == [""]
+        dialog.dismiss(animation=False)
+
+        active_key[0] = "unknown"
+        dialog = show_history()
+        assert dialog.ids.snapshots.data == []
+        assert dialog.empty_text == "No config history for this machine yet."
+        empty_label = dialog.ids.empty_history
+        assert dialog.collide_point(*empty_label.pos)
+        assert dialog.collide_point(empty_label.right, empty_label.top)
+    finally:
+        for child in list(Window.children):
+            if (
+                isinstance(child, ConfigHistoryPopup)
+                or isinstance(child, Popup)
+                and child.title == "Save config snapshot"
+            ):
+                child.dismiss(animation=False)
+        machine.confirm_popup.dismiss(animation=False)
+        popup.dismiss(animation=False)
         pump_frames(5)
 
 

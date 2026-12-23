@@ -1,0 +1,76 @@
+#:import tr carveracontroller.__main__.tr
+#:import _ carveracontroller.ui.common
+#:import _ carveracontroller.ui.code_editor
+#:import _ carveracontroller.ui.file_browser.FileBrowserEditorPopup
+
+<FileBrowserEditorPopup>:
+    size_hint: 0.82, 0.85
+    pos_hint: {"center_x": 0.5, "center_y": 0.5}
+    auto_dismiss: False
+    BoxLayout:
+        orientation: "vertical"
+        padding: dp(12), dp(12), dp(12), dp(16)
+        spacing: dp(8)
+        BoxLayout:
+            size_hint_y: None
+            height: dp(36)
+            spacing: dp(8)
+            Image:
+                source: "data/file-code-outline.png"
+                color: app.theme.icon
+                size_hint: None, None
+                size: dp(22), dp(22)
+                pos_hint: {"center_y": 0.5}
+                fit_mode: "contain"
+            Label:
+                id: lb_title
+                text: root.title or tr._("Edit file on machine")
+                bold: True
+                font_size: dp(18)
+                halign: "left"
+                valign: "middle"
+                text_size: self.size
+        BoxLayout:
+            size_hint_y: None
+            height: dp(36)
+            spacing: dp(8)
+            Label:
+                text: tr._("Filename")
+                size_hint_x: None
+                width: max(dp(80), self.texture_size[0] + dp(8))
+                color: app.theme.text_secondary
+                font_size: dp(14)
+                halign: "left"
+                valign: "middle"
+                text_size: None, self.height
+            TextInput:
+                id: ti_filename
+                multiline: False
+                padding: [dp(10), max(dp(4), (self.height - self.line_height) / 2)]
+                selection_color: app.theme.selection_fill(0.45, app.theme.revision)
+        GCodeCodeInput:
+            id: ti_content
+            size_hint_y: 1
+            write_tab: False
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40)
+            spacing: dp(app.theme.spacing)
+            Widget:
+            PopupActionButton:
+                id: btn_cancel
+                size_hint_y: None
+                height: dp(40)
+                icon: "data/close.png"
+                btn_text: tr._("Cancel")
+                flat: True
+                on_release: root.cancel()
+            PopupActionButton:
+                id: btn_save
+                size_hint_y: None
+                height: dp(40)
+                icon: "data/floppy.png"
+                btn_text: tr._("Save")
+                flat: True
+                primary: True
+                on_release: root.save()

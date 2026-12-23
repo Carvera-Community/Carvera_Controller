@@ -8,8 +8,12 @@ from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from carveracontroller.Controller import LOAD_DIR
-from carveracontroller.main import Makera, transfer_confirm_message
+import pytest
+from kivy.config import ConfigParser
+
+from carveracontroller.addons.config_history import CONFIG_HISTORY_LIMIT_KEY, ConfigHistory
+from carveracontroller.Controller import CONN_USB, CONN_WIFI, LOAD_DIR
+from carveracontroller.main import MachineSession, transfer_confirm_message
 from carveracontroller.ui.file_browser.FileBrowserPopup import FileBrowserPopup
 from carveracontroller.ui.file_browser.sources import (
     ICON_FILE,
@@ -25,14 +29,17 @@ from carveracontroller.ui.file_browser.sources import (
     current_row_badge,
     device_tab_path_display,
     download_dest_tooltip,
+    editor_display_name,
     file_type_key,
     file_type_label,
     group_and_sort_entries,
     is_compact_width,
+    is_editable_gcode_name,
     is_gcode_machine_dir,
     is_job_file,
     is_machine_root,
     is_machine_video_path,
+    is_plain_gcode_name,
     is_under_machine_root,
     is_videos_dir,
     list_device_directory,
@@ -81,6 +88,19 @@ def test_file_type_key_and_label():
     assert file_type_key("notes.txt") == "other"
     assert file_type_label("part.nc", translate=IDENTITY) == "G-code"
     assert file_type_label("fw.bin", translate=IDENTITY) == "Firmware"
+
+
+def test_editable_gcode_name_and_display():
+    assert is_plain_gcode_name("part.nc") is True
+    assert is_plain_gcode_name("part.GCODE") is True
+    assert is_plain_gcode_name("part.nc.lz") is False
+    assert is_plain_gcode_name("") is False
+    assert is_editable_gcode_name("part.nc") is True
+    assert is_editable_gcode_name("part.nc.lz") is True
+    assert is_editable_gcode_name("fw.bin") is False
+    assert is_editable_gcode_name("notes.txt") is False
+    assert editor_display_name("/sd/gcodes/part.nc.lz") == "part.nc"
+    assert editor_display_name("/sd/gcodes/part.nc") == "part.nc"
 
 
 def test_row_icon_by_kind_and_type():
@@ -333,7 +353,7 @@ def test_machine_listing_callback_matches_requires_scoped_path():
 
 
 def _machine_ls_host():
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root._machine_ls_lock = threading.Lock()
     root._machine_ls_wanted_path = None
     root._machine_ls_sent_path = None
@@ -367,8 +387,8 @@ class _ImmediateThread:
 def test_request_machine_ls_coalesces_while_listing(monkeypatch):
     root = _machine_ls_host()
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
     assert root.controller.lsCommand.call_count == 1
     assert root._machine_ls_sent_path == "/sd/gcodes"
     assert root._machine_ls_wanted_path == "/sd/gcodes/jobs"
@@ -383,10 +403,10 @@ def test_finish_machine_ls_chains_superseded_listing_without_error(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t: scheduled.append(cb))
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
     root.process_loaded_dir = lambda path=None: processed.append(path)
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     assert processed == ["/sd/gcodes"]
     assert scheduled == []
     assert root.controller.lsCommand.call_count == 2
@@ -401,9 +421,9 @@ def test_finish_machine_ls_clears_state_when_listing_is_current(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.SHORT_LOAD_TIMEOUT", 3, raising=False)
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
     root.process_loaded_dir = lambda path=None: processed.append(path)
-    Makera.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     assert processed == ["/sd/gcodes"]
     assert root.controller.loadNUM == 0
     assert root._machine_ls_sent_path is None
@@ -423,20 +443,20 @@ def test_videos_probe_keeps_the_folder_the_browser_is_waiting_on(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.SHORT_LOAD_TIMEOUT", 3, raising=False)
     monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: None)
     root._machine_ls_wanted_path = "/sd/gcodes"
-    root.process_loaded_dir = lambda path=None: Makera._note_sd_videos_listing(
+    root.process_loaded_dir = lambda path=None: MachineSession._note_sd_videos_listing(
         root,
         path,
         [{"name": "videos", "is_dir": True}, {"name": "gcodes", "is_dir": True}],
     )
 
-    Makera._run_sd_videos_probe(root)
+    MachineSession._run_sd_videos_probe(root)
 
     assert root._machine_ls_wanted_path == "/sd/gcodes"
     assert root._machine_ls_sent_path == "/sd"
     assert root._sd_videos_probe_keep == "/sd/gcodes"
     root.controller.lsCommand.assert_called_once_with("/sd")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     assert root.controller.lsCommand.call_count == 1
     assert root._machine_ls_wanted_path == "/sd/gcodes"
     assert root.controller.loadNUM == 0
@@ -447,10 +467,10 @@ def test_videos_probe_keeps_the_folder_the_browser_is_waiting_on(monkeypatch):
 def test_videos_probe_does_not_replace_an_in_flight_listing(monkeypatch):
     root = _videos_probe_host()
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
 
-    Makera._run_sd_videos_probe(root)
+    MachineSession._run_sd_videos_probe(root)
 
     assert root._machine_ls_wanted_path == "/sd/gcodes/jobs"
     assert root._machine_ls_sent_path == "/sd/gcodes"
@@ -465,10 +485,10 @@ def test_videos_probe_yields_when_the_browser_asks_for_another_folder(monkeypatc
     root._machine_ls_wanted_path = "/sd/gcodes"
     root.process_loaded_dir = lambda path=None: None
 
-    Makera._run_sd_videos_probe(root)
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession._run_sd_videos_probe(root)
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
 
     assert root.controller.lsCommand.call_count == 2
     root.controller.lsCommand.assert_called_with("/sd/gcodes/jobs")
@@ -484,9 +504,9 @@ def test_videos_probe_failure_does_not_popup_over_the_current_folder(monkeypatch
     root._machine_ls_wanted_path = "/sd/gcodes"
     root.process_loaded_dir = lambda path=None: None
 
-    Makera._run_sd_videos_probe(root)
+    MachineSession._run_sd_videos_probe(root)
     root.controller.loadERR = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
 
     assert scheduled == []
     assert root.controller.loadNUM == 0
@@ -498,13 +518,13 @@ def test_extra_worker_does_not_override_ui_wanted_path(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.SHORT_LOAD_TIMEOUT", 3, raising=False)
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
     root.process_loaded_dir = lambda path=None: None
-    Makera.request_machine_ls(root, "/sd/gcodes")
-    Makera.request_machine_ls(root, "/sd/gcodes/jobs")
-    Makera._run_machine_ls(root)
+    MachineSession.request_machine_ls(root, "/sd/gcodes")
+    MachineSession.request_machine_ls(root, "/sd/gcodes/jobs")
+    MachineSession._run_machine_ls(root)
     assert root._machine_ls_wanted_path == "/sd/gcodes/jobs"
     assert root._machine_ls_sent_path == "/sd/gcodes"
     root.controller.loadEOF = True
-    Makera._finish_machine_ls(root, root.short_load_time + 0.1)
+    MachineSession._finish_machine_ls(root, root.short_load_time + 0.1)
     root.controller.lsCommand.assert_called_with("/sd/gcodes/jobs")
     assert root._machine_ls_sent_path == "/sd/gcodes/jobs"
 
@@ -515,17 +535,17 @@ def test_fill_remote_dir_callback_only_runs_for_scoped_path(monkeypatch):
     root.fill_remote_dir_callback = lambda files: called.append(list(files))
     root.fill_remote_dir_callback_path = "/sd"
     monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
-    Makera.fill_remote_dir(root, [{"name": "jobs"}], "/sd/gcodes")
+    MachineSession.fill_remote_dir(root, [{"name": "jobs"}], "/sd/gcodes")
     assert called == []
     assert root.fill_remote_dir_callback is not None
-    Makera.fill_remote_dir(root, [{"name": "config.txt"}], "/sd")
+    MachineSession.fill_remote_dir(root, [{"name": "config.txt"}], "/sd")
     assert called == [[{"name": "config.txt"}]]
     assert root.fill_remote_dir_callback is None
     assert root.fill_remote_dir_callback_path is None
 
 
 def test_download_config_files_downloads_silently(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.temp_dir = str(tmp_path)
     root.backing_up_config = True
     calls = []
@@ -545,7 +565,7 @@ def test_download_config_files_downloads_silently(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda *args, **kwargs: None)
     monkeypatch.setattr("carveracontroller.main.time.sleep", lambda *_args, **_kwargs: None)
 
-    Makera.download_config_files(
+    MachineSession.download_config_files(
         root,
         [
             {"path": "/sd/config.txt"},
@@ -568,7 +588,7 @@ def test_download_config_files_downloads_silently(monkeypatch, tmp_path):
 
 
 def _download_host(tmp_path, *, downloading_config=False):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.temp_dir = str(tmp_path)
     root.downloading_config = downloading_config
     root.downloading = False
@@ -611,7 +631,7 @@ def test_config_backup_download_does_not_open_gcode_or_apply_settings(monkeypatc
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda *args, **kwargs: None)
 
     local_path = str(tmp_path / "config.txt")
-    Makera.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
+    MachineSession.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
 
     root.load_gcode_file.assert_not_called()
     root.finishLoadConfig.assert_not_called()
@@ -646,7 +666,7 @@ def test_config_backup_md5_mismatch_keeps_file(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     local_path = str(tmp_path / "config.txt")
-    result = Makera.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
+    result = MachineSession.doDownload(root, "/sd/config.txt", local_path, show_progress=False, open_after=False)
     for callback in scheduled:
         callback(0)
 
@@ -669,7 +689,9 @@ def test_video_download_md5_mismatch_keeps_the_file_and_warns(monkeypatch, tmp_p
 
     local_path = str(tmp_path / "clip.avi")
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        result = Makera.doDownload(root, "/sd/videos/clip.avi", local_path, show_progress=False, open_after=False)
+        result = MachineSession.doDownload(
+            root, "/sd/videos/clip.avi", local_path, show_progress=False, open_after=False
+        )
     for callback in scheduled:
         callback(0)
 
@@ -693,7 +715,9 @@ def test_singular_video_dir_md5_mismatch_is_the_same_known_issue(monkeypatch, tm
 
     local_path = str(tmp_path / "clip.avi")
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        result = Makera.doDownload(root, "/sd/video/clip.avi", local_path, show_progress=False, open_after=False)
+        result = MachineSession.doDownload(
+            root, "/sd/video/clip.avi", local_path, show_progress=False, open_after=False
+        )
 
     assert result > 0
     assert os.path.exists(local_path)
@@ -712,7 +736,7 @@ def test_download_md5_mismatch_still_fails_outside_backup(monkeypatch, tmp_path)
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     local_path = str(tmp_path / "job.nc")
-    result = Makera.doDownload(root, "/sd/gcodes/job.nc", local_path, show_progress=False, open_after=False)
+    result = MachineSession.doDownload(root, "/sd/gcodes/job.nc", local_path, show_progress=False, open_after=False)
     for callback in scheduled:
         callback(0)
 
@@ -725,7 +749,7 @@ def test_download_md5_mismatch_still_fails_outside_backup(monkeypatch, tmp_path)
 
 
 def test_backup_deferred_md5_mismatch_keeps_decompressed_file(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.backing_up_config = True
     path = tmp_path / "config.txt"
     path.write_text("hello", encoding="utf-8")
@@ -733,14 +757,14 @@ def test_backup_deferred_md5_mismatch_keeps_decompressed_file(monkeypatch, tmp_p
     scheduled = []
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
-    assert Makera._verify_deferred_download_md5(root, str(path), label="/sd/config.txt") is True
+    assert MachineSession._verify_deferred_download_md5(root, str(path), label="/sd/config.txt") is True
     assert path.read_text(encoding="utf-8") == "hello"
     assert root._backup_md5_mismatches == ["/sd/config.txt"]
     assert scheduled == []
 
 
 def test_deferred_video_md5_mismatch_keeps_the_file(monkeypatch, tmp_path, caplog):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.backing_up_config = False
     path = tmp_path / "clip.avi"
     path.write_text("frames", encoding="utf-8")
@@ -750,14 +774,14 @@ def test_deferred_video_md5_mismatch_keeps_the_file(monkeypatch, tmp_path, caplo
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     with caplog.at_level(logging.WARNING, logger="carveracontroller.main"):
-        assert Makera._verify_deferred_download_md5(root, str(path), label="/sd/video/clip.avi") is True
+        assert MachineSession._verify_deferred_download_md5(root, str(path), label="/sd/video/clip.avi") is True
     assert path.read_text(encoding="utf-8") == "frames"
     assert scheduled == []
     assert any("Makera ESP32" in record.message for record in caplog.records)
 
 
 def test_deferred_md5_mismatch_still_rejects_outside_backup(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.backing_up_config = False
     path = tmp_path / "config.txt"
     path.write_text("hello", encoding="utf-8")
@@ -766,13 +790,13 @@ def test_deferred_md5_mismatch_still_rejects_outside_backup(monkeypatch, tmp_pat
     scheduled = []
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
-    assert Makera._verify_deferred_download_md5(root, str(path)) is False
+    assert MachineSession._verify_deferred_download_md5(root, str(path)) is False
     assert not path.exists()
     assert scheduled
 
 
 def test_finish_config_backup_warns_about_factory_md5_mismatch(monkeypatch, tmp_path):
-    root = Makera.__new__(Makera)
+    root = MachineSession.__new__(MachineSession)
     root.pick_file_popup = None
     root.backing_up_config = True
     root.downloading_config = False
@@ -789,7 +813,7 @@ def test_finish_config_backup_warns_about_factory_md5_mismatch(monkeypatch, tmp_
     dest_dir = tmp_path / "backup"
     dest_dir.mkdir()
 
-    Makera.finish_backing_up_config(root, [str(source), str(other)], str(dest_dir), None)
+    MachineSession.finish_backing_up_config(root, [str(source), str(other)], str(dest_dir), None)
 
     assert (dest_dir / "config.txt").read_text(encoding="utf-8") == "config"
     assert (dest_dir / "config.default").read_text(encoding="utf-8") == "default"
@@ -811,7 +835,7 @@ def test_job_download_still_opens_gcode_viewer(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda *args, **kwargs: None)
 
     local_path = str(tmp_path / "job.nc")
-    Makera.doDownload(root, "/sd/gcodes/job.nc", local_path)
+    MachineSession.doDownload(root, "/sd/gcodes/job.nc", local_path)
 
     root.load_gcode_file.assert_called_once_with(local_path)
     root.finishLoadConfig.assert_not_called()
@@ -826,11 +850,185 @@ def test_machine_config_download_still_applies_settings(monkeypatch, tmp_path):
     monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
 
     local_path = str(tmp_path / "config_usb.txt")
-    Makera.doDownload(root, "/sd/config.txt", local_path)
+    MachineSession.doDownload(root, "/sd/config.txt", local_path)
 
     root.load_gcode_file.assert_not_called()
     assert any(getattr(cb, "func", None) is root.finishLoadConfig for cb in scheduled)
     assert root.controller.queryTime in scheduled
+
+
+@pytest.mark.parametrize(("result", "should_record"), [(1, True), (0, True), (None, False), (-1, False)])
+def test_connection_records_only_successful_config_bytes(monkeypatch, tmp_path, result, should_record):
+    root = _download_host(tmp_path)
+    root.controller.connection_type = CONN_WIFI
+    root.controller.connection_address = " My-Machine:2222 "
+    history = ConfigHistory(tmp_path / "user-data")
+    cache = tmp_path / "config.txt"
+    raw = b"# exact download\r\nstep 100\r\n"
+
+    def download(tmp_filename, md5, _progress_cb):
+        if result == 0:
+            assert md5  # The modem confirmed the already-present cache.
+        with open(tmp_filename, "wb") as target:
+            target.write(raw if result == 1 else b"partial")
+        return result
+
+    if result == 0:
+        cache.write_bytes(raw)
+    root._machine_config_cache_path = lambda: str(cache)
+    root.controller.stream.download.side_effect = download
+    scheduled = []
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: SimpleNamespace(config_history=history))
+    monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
+    monkeypatch.setattr(
+        "carveracontroller.main.threading.Thread",
+        lambda target, args, kwargs: SimpleNamespace(start=lambda: target(*args, **kwargs)),
+    )
+
+    root.download_config_file()
+
+    entries = history.snapshots("wifi:my-machine:2222")
+    assert [entry.path.read_bytes() for entry in entries] == ([raw] if should_record else [])
+    assert root.confirmed_config_snapshot("wifi:my-machine:2222") == (entries[0] if should_record else None)
+    root.controller.thread = object()
+    assert root.confirmed_config_snapshot("wifi:my-machine:2222") is None
+    apply = next(cb for cb in scheduled if getattr(cb, "func", None) is root.finishLoadConfig)
+    assert apply.args == (should_record,)
+    root.controller.downloadCommand.assert_called_once_with("/sd/config.txt")
+
+
+@pytest.mark.parametrize("switched_link", [False, True])
+def test_config_apply_continues_if_history_cannot_be_recorded(monkeypatch, tmp_path, switched_link):
+    root = _download_host(tmp_path)
+    root.controller.connection_type = CONN_WIFI
+    root.controller.connection_address = "machine"
+    root.controller.thread = object()
+    history = SimpleNamespace(record=MagicMock(side_effect=OSError("disk full")))
+    scheduled = []
+
+    def download(*args):
+        if switched_link:
+            root.controller.thread = object()
+        return _complete_download(*args)
+
+    root.controller.stream.download.side_effect = download
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: SimpleNamespace(config_history=history))
+    monkeypatch.setattr("carveracontroller.main.Clock.schedule_once", lambda cb, t=0: scheduled.append(cb))
+    monkeypatch.setattr(
+        "carveracontroller.main.threading.Thread",
+        lambda target, args, kwargs: SimpleNamespace(start=lambda: target(*args, **kwargs)),
+    )
+
+    root.download_config_file()
+
+    assert history.record.call_count == (0 if switched_link else 1)
+    assert root.confirmed_config_snapshot("wifi:machine:2222") is None
+    apply = next(cb for cb in scheduled if getattr(cb, "func", None) is root.finishLoadConfig)
+    assert apply.args == (True,)
+
+
+def test_remote_file_changes_clear_current_snapshot_only_for_config():
+    snapshot = object()
+    root = SimpleNamespace(
+        _confirmed_config_snapshot=snapshot,
+        controller=SimpleNamespace(rmCommand=MagicMock(), mvCommand=MagicMock()),
+        file_popup=SimpleNamespace(machine_dir="/sd"),
+        input_popup=SimpleNamespace(txt_content=SimpleNamespace(text="config.txt")),
+    )
+
+    MachineSession.startRemoteDelete(root, "/sd/gcodes/job.nc")
+    assert root._confirmed_config_snapshot is snapshot
+    assert MachineSession.renameRemoteFile(root, "/sd/config.old")
+    assert root._confirmed_config_snapshot is None
+
+    root._confirmed_config_snapshot = snapshot
+    MachineSession.startRemoteDelete(root, "/sd/config.txt")
+    assert root._confirmed_config_snapshot is None
+
+
+def test_usb_history_uses_session_device_identity_or_unambiguous_path(monkeypatch, tmp_path):
+    root = _download_host(tmp_path)
+    root.controller.connection_type = CONN_USB
+    monkeypatch.setattr(root, "_store_usb_device_identity", MagicMock())
+
+    def device(path, serial):
+        return {"device_path": path, "device_id": "CAFE:1111", "serial": serial}
+
+    for path in ("/dev/tty0", "/dev/tty1"):
+        root.controller.connection_address = path
+        root._store_usb_device_id_for_path(path, [device(path, "Maker123")])
+        assert root.machine_config_history_key() == "usb:serial:CAFE:1111:maker123"
+
+    entries = [device("/dev/tty0", "Maker123"), device("/dev/tty1", "maker123")]
+    for path in ("/dev/tty0", "/dev/tty1"):
+        root.controller.connection_address = path
+        root._store_usb_device_id_for_path(path, entries)
+        assert root.machine_config_history_key() == f"usb:path:{path}"
+
+    path = "usbbulk://CAFE:1111"
+    root.controller.connection_address = path
+    root._store_usb_device_id_for_path(path, [device(path, "")])
+    assert root.machine_config_history_key() is None
+    root.controller.stream.dev = SimpleNamespace(bus=1, port_numbers=(2, 3))
+    assert root.machine_config_history_key() == "usb:bulk-port:1:2.3"
+
+
+def test_controller_settings_load_shared_history_with_saved_limit(monkeypatch, tmp_path):
+    data_dir = tmp_path / "app-data"
+    previous_history = ConfigHistory(data_dir)
+    cache = tmp_path / "config.txt"
+    for contents in (b"oldest", b"older", b"latest"):
+        cache.write_bytes(contents)
+        previous_history.record("offline", cache)
+
+    config = ConfigParser()
+    for section in ("carvera", "graphics", "kivy"):
+        config.add_section(section)
+    config.set("carvera", CONFIG_HISTORY_LIMIT_KEY, "2.0")
+    app = SimpleNamespace(user_data_dir=str(tmp_path / "default-dir"))
+    monkeypatch.setenv("APP_USER_DATA_DIR", str(data_dir))
+    monkeypatch.setattr("carveracontroller.main.Config", config)
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: app)
+    host = SimpleNamespace(
+        config_popup=SimpleNamespace(settings_panel=MagicMock()),
+        _update_macro_button_text=MagicMock(),
+    )
+
+    MachineSession.load_controller_config(host)
+
+    assert config.get("carvera", CONFIG_HISTORY_LIMIT_KEY) == "2"
+    shared = app.config_history
+    assert [entry.path.read_bytes() for entry in shared.snapshots("offline")] == [b"latest", b"older"]
+
+    MachineSession.load_controller_config(host)
+    assert app.config_history is shared
+
+
+@pytest.mark.parametrize(("value", "count"), [("1.0", "1"), ("0.5", "20")])
+def test_applying_history_limit_normalizes_setting_and_prunes_offline_machines(monkeypatch, tmp_path, value, count):
+    history = ConfigHistory(tmp_path)
+    cache = tmp_path / "config.txt"
+    for key in ("current", "offline"):
+        for contents in (b"old", b"new"):
+            cache.write_bytes(contents)
+            history.record(key, cache)
+    widget = SimpleNamespace(section="carvera", key=CONFIG_HISTORY_LIMIT_KEY, value=value)
+    host = SimpleNamespace(
+        controller_setting_change_list={CONFIG_HISTORY_LIMIT_KEY: value},
+        config_popup=SimpleNamespace(_all_setting_items=lambda: [widget], get_original=lambda *args: "20"),
+    )
+    write = MagicMock()
+    monkeypatch.setattr("carveracontroller.main.config_write_one", write)
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: SimpleNamespace(config_history=history))
+
+    MachineSession._apply_config_history_setting_change(host)
+
+    write.assert_called_once_with("carvera", CONFIG_HISTORY_LIMIT_KEY, count)
+    assert widget.value == count
+    for key in ("current", "offline"):
+        assert [entry.path.read_bytes() for entry in history.snapshots(key)] == (
+            [b"new"] if count == "1" else [b"new", b"old"]
+        )
 
 
 def test_machine_child_entry_path_uses_listed_dir():
@@ -942,6 +1140,142 @@ def test_local_mkdir_rename_and_remove(tmp_path):
     assert not os.path.exists(folder)
 
 
+def test_local_file_editor_saves_copy_and_reloads_preview(tmp_path, monkeypatch):
+    src = tmp_path / "part.nc"
+    src.write_text("G0 X0\n", encoding="utf-8")
+    events = []
+    confirm = SimpleNamespace(
+        lb_title=SimpleNamespace(text=""),
+        lb_content=SimpleNamespace(text=""),
+        cancel=None,
+        confirm=None,
+        open=lambda: events.append("confirm"),
+    )
+    popup = SimpleNamespace(
+        device_dir=str(tmp_path),
+        selected_device_file=str(src),
+        list_device_dir=lambda path: events.append(("list", path)),
+        dismiss=lambda: events.append("browser-dismiss"),
+    )
+    editor = SimpleNamespace(
+        dismiss=lambda: events.append("editor-dismiss"),
+        open_editor=lambda *args, **kwargs: events.append(("open", args, kwargs)),
+    )
+    progress = SimpleNamespace(
+        progress_value=1,
+        btn_cancel=SimpleNamespace(disabled=False),
+        progress_text="",
+        open=lambda: events.append("progress"),
+    )
+    root = SimpleNamespace(
+        _local_editor_original_path=str(src),
+        file_popup=popup,
+        file_browser_editor_popup=editor,
+        confirm_popup=confirm,
+        progress_popup=progress,
+        load_gcode_file=lambda path: events.append(("load", path)),
+        save_local_file_editor=lambda filename, content: MachineSession.save_local_file_editor(root, filename, content),
+        show_message_popup=lambda message, _disabled, *_args: events.append(("message", message)),
+    )
+    root._perform_local_file_editor_save = lambda dest, content: MachineSession._perform_local_file_editor_save(
+        root, dest, content
+    )
+    root._reload_edited_local_preview = lambda path: MachineSession._reload_edited_local_preview(root, path)
+    monkeypatch.setattr("carveracontroller.main.App.get_running_app", lambda: None)
+    monkeypatch.setattr(
+        "carveracontroller.main.Clock.schedule_once",
+        lambda callback, *_args: callback(0),
+    )
+
+    class _ImmediateThread:
+        def __init__(self, target=None, args=(), daemon=None):
+            self._target = target
+            self._args = args
+
+        def start(self):
+            self._target(*self._args)
+
+    monkeypatch.setattr("carveracontroller.main.threading.Thread", _ImmediateThread)
+
+    MachineSession.open_local_file_editor(root)
+    opened = events[-1]
+    assert opened[0] == "open"
+    assert opened[1][0] == "part.nc"
+    assert opened[1][1] == "G0 X0\n"
+    assert opened[2]["title"] == "Edit file on this device"
+    assert opened[2]["on_save"] == root.save_local_file_editor
+
+    events.clear()
+    MachineSession.save_local_file_editor(root, "part.nc", "G1 X1\n")
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+    assert events == ["editor-dismiss", ("list", str(tmp_path))]
+
+    events.clear()
+    MachineSession.save_local_file_editor(root, "copy.nc", "G1 X2\n")
+    assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X2\n"
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+    assert events == ["editor-dismiss", ("list", str(tmp_path))]
+
+    events.clear()
+    MachineSession.save_local_file_editor(root, "copy.nc", "G1 X3\n")
+    assert events == ["confirm"]
+    assert confirm.lb_title.text == "File Already Exists"
+    assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X2\n"
+    confirm.confirm()
+    assert (tmp_path / "copy.nc").read_text(encoding="utf-8") == "G1 X3\n"
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+
+    events.clear()
+    MachineSession.save_local_file_editor(root, "../escape.nc", "NOPE\n")
+    MachineSession.save_local_file_editor(root, "notes.txt", "NOPE\n")
+    assert src.read_text(encoding="utf-8") == "G1 X1\n"
+    assert [item[0] for item in events] == ["message", "message"]
+
+    popup.selected_device_file = str(tmp_path / "part.nc.lz")
+    (tmp_path / "part.nc.lz").write_bytes(b"\x00\x00compressed")
+    events.clear()
+    MachineSession.open_local_file_editor(root)
+    assert events == []
+
+    root.selected_local_filename = str(src)
+    root.selected_remote_filename = ""
+    events.clear()
+    MachineSession.save_local_file_editor(root, "part.nc", "G1 X9\n")
+    assert src.read_text(encoding="utf-8") == "G1 X9\n"
+    assert root.selected_local_filename == str(src)
+    assert root.selected_remote_filename == ""
+    assert events == ["editor-dismiss", "browser-dismiss", "progress", ("load", str(src))]
+
+
+def test_action_state_device_edit_ignores_compressed_gcode():
+    plain = compute_action_state(
+        location=LOCATION_DEVICE,
+        firmware_mode=False,
+        ios=False,
+        machine_connected=False,
+        machine_idle=False,
+        selected_is_file=True,
+        selected_count=1,
+        multi_select_mode=False,
+        selected_name="part.nc",
+    )
+    assert plain.show_edit is True
+    compressed = compute_action_state(
+        location=LOCATION_DEVICE,
+        firmware_mode=False,
+        ios=False,
+        machine_connected=True,
+        machine_idle=True,
+        selected_is_file=True,
+        selected_is_editable_gcode=True,
+        selected_count=1,
+        multi_select_mode=False,
+        selected_name="part.nc.lz",
+    )
+    assert compressed.show_preview is True
+    assert compressed.show_edit is False
+
+
 def test_compact_width_helper():
     assert is_compact_width(400, threshold=720) is True
     assert is_compact_width(800, threshold=720) is False
@@ -963,6 +1297,7 @@ def test_action_state_device_file_selected():
     assert state.show_upload is True
     assert state.show_upload_and_use is True
     assert state.show_download is False
+    assert state.show_edit is True
     assert state.show_rename is True
     assert state.show_delete is True
     assert state.show_new_folder is True
@@ -985,6 +1320,7 @@ def test_action_state_device_requires_idle_for_upload():
     assert state.show_preview is True
     assert state.show_upload is False
     assert state.show_upload_and_use is False
+    assert state.show_edit is True
     assert state.show_rename is True
     assert state.show_delete is True
     assert state.show_new_folder is True
@@ -1004,6 +1340,7 @@ def test_action_state_device_folder_and_multi():
     )
     assert folder.show_preview is False
     assert folder.show_upload is False
+    assert folder.show_edit is False
     assert folder.show_rename is True
     assert folder.show_delete is True
     assert folder.show_new_folder is True
@@ -1022,6 +1359,7 @@ def test_action_state_device_folder_and_multi():
     assert multi.show_cancel_multi is True
     assert multi.show_preview is False
     assert multi.show_upload is False
+    assert multi.show_edit is False
     assert multi.show_rename is False
     assert multi.show_new_folder is False
     assert multi.primary == "delete"
@@ -1071,12 +1409,14 @@ def test_action_state_machine_file_and_folder():
         machine_connected=True,
         machine_idle=True,
         selected_is_file=True,
+        selected_is_editable_gcode=True,
         selected_count=1,
         multi_select_mode=False,
         selected_name="part.nc",
     )
     assert file_state.show_use_as_job is True
     assert file_state.show_download is True
+    assert file_state.show_edit is True
     assert file_state.show_rename is True
     assert file_state.show_delete is True
     assert file_state.show_new_folder is True
@@ -1108,6 +1448,7 @@ def test_action_state_machine_file_and_folder():
     )
     assert busy.show_use_as_job is True
     assert busy.show_download is False
+    assert busy.show_edit is False
 
 
 def test_action_state_machine_disconnected_and_multi():
@@ -1400,6 +1741,7 @@ def test_video_files_are_not_jobs():
     )
     assert local_video.show_preview is False
     assert local_video.show_upload_and_use is False
+    assert local_video.show_edit is False
     assert local_video.primary == ""
 
 
@@ -1417,6 +1759,39 @@ def test_action_state_ios_device_uses_browse():
     assert state.show_ios_browse is True
     assert state.show_places is False
     assert state.show_multi_toggle is False
+
+
+def test_machine_thumbnails_use_the_visible_session_connection(monkeypatch):
+    """The window root refuses private names, so the cache key comes from the session."""
+    cache = MagicMock()
+    cache.lookup.return_value = SimpleNamespace(image_path="thumb.png")
+    session = SimpleNamespace(_get_current_machine_connection_key=lambda: "wifi:192.168.1.31:2223")
+
+    class Host:
+        def __getattr__(self, name):
+            if name.startswith("_"):
+                raise AttributeError(name)
+            return getattr(session, name)
+
+    app = SimpleNamespace(root=Host(), session=session, user_data_dir="/tmp")
+    monkeypatch.setattr(file_browser_popup.App, "get_running_app", lambda: app)
+    monkeypatch.setattr(file_browser_popup, "thumbnails_enabled", lambda: True)
+    entries = [
+        {
+            "name": "part.nc",
+            "path": "/sd/gcodes/part.nc",
+            "is_dir": False,
+            "size": 12,
+            "date_raw": "1",
+            "thumbnail": "",
+        }
+    ]
+    browser = SimpleNamespace(firmware_mode=False, location=LOCATION_MACHINE, _thumbnail_cache=lambda: cache)
+
+    FileBrowserPopup._fill_entry_thumbnails(browser, entries)
+
+    cache.lookup.assert_called_once_with("machine|wifi:192.168.1.31:2223|/sd/gcodes/part.nc", 12, "1")
+    assert entries[0]["thumbnail"] == "thumb.png"
 
 
 def test_fill_entry_thumbnails_skips_lookup_when_previews_disabled(monkeypatch):
@@ -1489,8 +1864,8 @@ def test_machine_thumbnail_ingest_skips_when_previews_disabled(monkeypatch):
     pending = ("/sd/gcodes/job.nc", "/tmp/job.nc")
     root = SimpleNamespace(_pending_machine_thumb=pending)
 
-    Makera._ingest_machine_gcode_thumbnail(SimpleNamespace(), pending[0], pending[1])
-    Makera.flush_pending_machine_thumbnail(root)
+    MachineSession._ingest_machine_gcode_thumbnail(SimpleNamespace(), pending[0], pending[1])
+    MachineSession.flush_pending_machine_thumbnail(root)
 
     assert root._pending_machine_thumb == pending
 
@@ -1505,7 +1880,7 @@ def test_reenabling_previews_flushes_pending_machine_thumbnail(monkeypatch):
         flush_pending_machine_thumbnail=lambda: order.append("flush"),
     )
 
-    Makera._apply_file_browser_setting_changes(root)
+    MachineSession._apply_file_browser_setting_changes(root)
 
     assert order == ["flush", "rebuild"]
 
@@ -1522,7 +1897,152 @@ def test_cache_size_apply_shows_clamped_value(monkeypatch):
     monkeypatch.setattr("carveracontroller.main.config_write_one", MagicMock())
     monkeypatch.setattr("carveracontroller.main.thumbnails_enabled", lambda: True)
 
-    Makera._apply_file_browser_setting_changes(root)
+    MachineSession._apply_file_browser_setting_changes(root)
 
     assert widget.value == "10000"
     cache.set_max_images.assert_called_once_with(10000)
+
+
+def test_file_browser_editor_popup_follows_theme_and_unbinds_on_dismiss():
+    from pathlib import Path
+
+    import pytest
+    from kivy.app import App
+    from kivy.base import EventLoop
+    from kivy.lang import Builder
+    from kivy.properties import BooleanProperty, NumericProperty, ObjectProperty
+    from kivy.uix.widget import Widget
+
+    from carveracontroller.ui.file_browser.FileBrowserEditorPopup import FileBrowserEditorPopup
+    from carveracontroller.ui.theme import Theme
+
+    pkg_root = Path(__file__).resolve().parents[2] / "carveracontroller"
+
+    class _EditorTestApp(App):
+        show_tooltips = BooleanProperty(False)
+        tooltip_delay = NumericProperty(0)
+        theme = ObjectProperty(None, allownone=True, rebind=True)
+
+        def load_kv(self, filename=None):
+            return False
+
+        def build(self):
+            return Widget()
+
+    created_app = App.get_running_app() is None
+    app = App.get_running_app() or _EditorTestApp()
+    for name, prop, val in (
+        ("show_tooltips", BooleanProperty(False), False),
+        ("tooltip_delay", NumericProperty(0), 0),
+        ("theme", ObjectProperty(None, allownone=True, rebind=True), Theme()),
+    ):
+        if not hasattr(app, name):
+            app.apply_property(**{name: prop})
+            setattr(app, name, val)
+    original_theme = app.theme
+    theme = Theme()
+    app.theme = theme
+    loaded_kvs: list[str] = []
+    loaded_theme_kv = False
+    try:
+        for rel_kv in (
+            "ui/theme.kv",
+            "addons/tooltips/Tooltips.kv",
+            "ui/common/action_button.kv",
+            "ui/code_editor/GcodeCodeInput.kv",
+            "ui/file_browser/FileBrowserEditorPopup.kv",
+        ):
+            kv_path = str(pkg_root / rel_kv)
+            if kv_path not in Builder.files:
+                Builder.load_file(kv_path)
+                loaded_kvs.append(kv_path)
+                if rel_kv == "ui/theme.kv":
+                    loaded_theme_kv = True
+        EventLoop.ensure_window()
+
+        popup = FileBrowserEditorPopup()
+        ti = popup.ids.ti_content
+        assert list(popup.background_color) == pytest.approx(list(theme.surface))
+        assert list(ti.background_color) == pytest.approx(list(theme.panel_inset))
+        assert list(ti.bar_color) == pytest.approx(list(theme.scroll_bar))
+        assert list(ti.bar_inactive_color) == pytest.approx(list(theme.scroll_bar_inactive))
+        assert list(ti.line_gutter_color) == pytest.approx(list(theme.panel_deep))
+        assert list(ti.line_number_color) == pytest.approx(list(theme.text_muted))
+        assert ti.font_name == theme.font_code_list
+        assert popup.ids.btn_save.role == "primary"
+        assert popup.ids.btn_cancel.role == "normal"
+
+        theme.apply_palette("light")
+        assert list(popup.background_color) == pytest.approx(list(theme.surface))
+        assert list(ti.background_color) == pytest.approx(list(theme.panel_inset))
+        assert list(ti.bar_inactive_color) == pytest.approx(list(theme.scroll_bar_inactive))
+        assert list(ti.line_gutter_color) == pytest.approx(list(theme.panel_deep))
+        assert list(ti.line_number_color) == pytest.approx(list(theme.text_muted))
+
+        ti.scroll_y = 120
+        ti.scroll_x = 40
+        popup.open_editor("part.nc", "G0 X0 Y0\nG1 X10 F500\n")
+        assert popup.ids.lb_title.text == "Edit file on machine"
+        assert popup.ids.ti_filename.text == "part.nc"
+        assert ti.text == "G0 X0 Y0\nG1 X10 F500\n"
+        assert ti.cursor == (0, 0)
+        assert ti.scroll_y == 0
+        assert ti.scroll_x == 0
+
+        saved = []
+        fake_root = SimpleNamespace(save_machine_file_editor=lambda name, text: saved.append((name, text)))
+        original_root = getattr(app, "root", None)
+        app.root = fake_root
+        try:
+            popup.ids.ti_filename.text = "renamed.nc"
+            ti.text = "G0 X5\n"
+            popup.save()
+            routed = []
+            popup.open_editor(
+                "local.nc",
+                "G0\n",
+                title="Edit file on this device",
+                on_save=lambda name, text: routed.append((name, text)),
+            )
+            assert popup.ids.lb_title.text == "Edit file on this device"
+            popup.ids.ti_filename.text = "renamed-local.nc"
+            ti.text = "G1 X1\n"
+            popup.save()
+            assert routed == [("renamed-local.nc", "G1 X1\n")]
+        finally:
+            app.root = original_root
+            popup.dismiss()
+
+        assert saved == [("renamed.nc", "G0 X5\n")]
+    finally:
+        app.theme = original_theme or Theme()
+        for kv_path in reversed(loaded_kvs):
+            Builder.unload_file(kv_path)
+        if loaded_theme_kv:
+            import kivy
+
+            style_text = (Path(kivy.__file__).resolve().parent / "data" / "style.kv").read_text()
+            blocks = []
+            for name in (
+                "SettingSpacer",
+                "SettingTitle",
+                "SettingsPanel",
+                "MenuSidebar",
+                "SettingSidebarLabel",
+                "SettingItem",
+            ):
+                marker = f"<{name}>:"
+                start = style_text.find(marker)
+                if start < 0:
+                    continue
+                lines = style_text[start:].splitlines(keepends=True)
+                body = [lines[0].replace(marker, f"<-{name}>:", 1)]
+                for line in lines[1:]:
+                    if line.startswith("<") or line.startswith("# ="):
+                        break
+                    body.append(line)
+                blocks.append("".join(body))
+            Builder.load_string("\n".join(blocks), filename="kivy-settings-restore-file-browser-test.kv")
+        if created_app:
+            app.dispatch("on_stop")
+            App._running_app = None

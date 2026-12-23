@@ -3,7 +3,9 @@ import math
 import os
 import re
 import types
+from typing import cast
 
+from carveracontroller.cnc_session import install_cnc_vars
 from carveracontroller.ui.themes import BASE_THEME, gcode_syntax_colors, load_palette
 
 logger = logging.getLogger(__name__)
@@ -331,6 +333,7 @@ class CNC:
         "FuncSetting": 0,
         "inch_mode": 0,
         "absolute_mode": 0,
+        "can_rotate_wcs": False,
     }
 
     # ----------------------------------------------------------------------
@@ -944,3 +947,7 @@ class CNC:
     # ----------------------------------------------------------------------
     def fmt(self, c, v, d=None):
         return self.cnc.fmt(c, v, d)
+
+
+# The proxy behaves as the dict the rest of the app reads and writes.
+CNC.vars = cast(dict[str, object], install_cnc_vars(CNC.vars))

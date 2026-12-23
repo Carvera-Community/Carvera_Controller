@@ -1,3 +1,4 @@
+#:import widget_session carveracontroller.connections.widget_session
 #:import tr carveracontroller.__main__.tr
 #:import digitize_v carveracontroller.Utils.digitize_v
 #:import Window kivy.core.window.Window
@@ -1080,7 +1081,7 @@
             spacing: dp(2)
 
             FloatLayout:
-                disabled: not app.jog_controls_enabled
+                disabled: not app.session.jog_controls_enabled
                 size_hint_x: 1
                 canvas.before:
                     Color:
@@ -1098,16 +1099,16 @@
                     Widget:
                     JogAxisTipButton:
                         axis_label: 'Y+' if app.invert_y_axis_jogging else 'Y-'
-                        on_press: app.root.controller.jog("Y{}{}".format('' if app.invert_y_axis_jogging else '-', scan_jog_step_xy.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("Y{}{}".format('' if app.invert_y_axis_jogging else '-', scan_jog_step_xy.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
                         tooltip_image: 'data/AxisMotion/AxisMotion_YPos.png' if app.invert_y_axis_jogging else 'data/AxisMotion/AxisMotion_YNeg.png'
                         tooltip_image_size: [300, 300]
                         small_icon: True
                     Widget:
                     JogAxisTipButton:
                         axis_label: 'X-'
-                        on_press: app.root.controller.jog("X-{}".format(scan_jog_step_xy.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("X-{}".format(scan_jog_step_xy.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
                         tooltip_image: 'data/AxisMotion/AxisMotion_XNeg.png'
                         tooltip_image_size: [300, 300]
                         small_icon: True
@@ -1122,23 +1123,23 @@
                         Widget:
                     JogAxisTipButton:
                         axis_label: 'X+'
-                        on_press: app.root.controller.jog("X{}".format(scan_jog_step_xy.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("X{}".format(scan_jog_step_xy.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
                         tooltip_image: 'data/AxisMotion/AxisMotion_XPos.png'
                         tooltip_image_size: [300, 300]
                         small_icon: True
                     Widget:
                     JogAxisTipButton:
                         axis_label: 'Y-' if app.invert_y_axis_jogging else 'Y+'
-                        on_press: app.root.controller.jog("Y{}{}".format('-' if app.invert_y_axis_jogging else '', scan_jog_step_xy.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("Y{}{}".format('-' if app.invert_y_axis_jogging else '', scan_jog_step_xy.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
                         tooltip_image: 'data/AxisMotion/AxisMotion_YNeg.png' if app.invert_y_axis_jogging else 'data/AxisMotion/AxisMotion_YPos.png'
                         tooltip_image_size: [300, 300]
                         small_icon: True
                     Widget:
 
             BoxLayout:
-                disabled: not app.jog_controls_enabled
+                disabled: not app.session.jog_controls_enabled
                 orientation: 'vertical'
                 size_hint_x: 1.2
                 padding: [dp(12), dp(18)]
@@ -1154,22 +1155,22 @@
                     rows: 2
                     spacing: dp(8)
                     Button:
-                        text: app.jog_speed_text
+                        text: app.session.jog_speed_text
                         id: jog_speed_btn_scan
                         font_size: '13sp'
                         text_size: self.width - dp(8), self.height
                         halign: 'center'
                         valign: 'middle'
-                        on_release: app.root.jog_speed_drop_down.open(self)
+                        on_release: widget_session(self).jog_speed_drop_down.open(self)
                     Button:
                         id: jog_mode_btn_scan
-                        disabled: not (app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.0.0"))
-                        text: app.jog_mode_text
+                        disabled: not (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.0.0"))
+                        text: app.session.jog_mode_text
                         font_size: '13sp'
                         text_size: self.width - dp(8), self.height
                         halign: 'center'
                         valign: 'middle'
-                        on_release: app.root.toggle_jog_mode()
+                        on_release: widget_session(self).toggle_jog_mode()
                     ToggleButton:
                         id: kb_jog_btn_scan
                         text: tr._('Keyboard Jogging')
@@ -1177,21 +1178,21 @@
                         text_size: self.width - dp(8), self.height
                         halign: 'center'
                         valign: 'middle'
-                        state: app.jog_keyboard_enable
-                        on_release: app.root.toggle_keyboard_jog_control()
+                        state: app.session.jog_keyboard_enable
+                        on_release: widget_session(self).toggle_keyboard_jog_control()
                     ToggleButton:
                         id: pendant_jog_btn_scan
-                        text: app.jog_pendant_text
-                        state: app.jog_pendant_enable
-                        disabled: app.jog_pendant_text == tr._('No Pendant')
+                        text: app.session.jog_pendant_text
+                        state: app.session.jog_pendant_enable
+                        disabled: app.session.jog_pendant_text == tr._('No Pendant')
                         font_size: '13sp'
                         text_size: self.width - dp(8), self.height
                         halign: 'center'
                         valign: 'middle'
-                        on_release: app.root.toggle_pendant_jog_control()
+                        on_release: widget_session(self).toggle_pendant_jog_control()
 
             FloatLayout:
-                disabled: not app.jog_controls_enabled
+                disabled: not app.session.jog_controls_enabled
                 size_hint_x: 1
                 canvas.before:
                     Color:
@@ -1208,15 +1209,15 @@
                     padding: min(self.width, self.height) * 0.08
                     JogAxisTipButton:
                         axis_label: 'A+'
-                        on_press: app.root.controller.jog("A{}".format(scan_jog_step_a.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("A{}".format(scan_jog_step_a.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
                         tooltip_image: 'data/AxisMotion/AxisMotion_APos.png'
                         tooltip_image_size: [300, 300]
                         small_icon: True
                     JogAxisButton:
                         axis_label: 'Z+'
-                        on_press: app.root.controller.jog("Z{}".format(scan_jog_step_z.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("Z{}".format(scan_jog_step_z.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
                     BoxLayout:
                         orientation: 'vertical'
                         Widget:
@@ -1237,15 +1238,15 @@
                         Widget:
                     JogAxisTipButton:
                         axis_label: 'A-'
-                        on_press: app.root.controller.jog("A-{}".format(scan_jog_step_a.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("A-{}".format(scan_jog_step_a.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
                         tooltip_image: 'data/AxisMotion/AxisMotion_ANeg.png'
                         tooltip_image_size: [300, 300]
                         small_icon: True
                     JogAxisButton:
                         axis_label: 'Z-'
-                        on_press: app.root.controller.jog("Z-{}".format(scan_jog_step_z.text))
-                        on_release: app.root.controller.stopContinuousJog()
+                        on_press: widget_session(self).controller.jog("Z-{}".format(scan_jog_step_z.text))
+                        on_release: widget_session(self).controller.stopContinuousJog()
 
         BoxLayout:
             size_hint_y: None

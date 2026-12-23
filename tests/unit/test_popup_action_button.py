@@ -85,17 +85,18 @@ def test_readded_button_follows_theme_again(themed_app):
     assert btn._watched_theme is themed_app.theme
 
 
-def test_file_browser_unbinds_app_state_when_dismissed():
+def test_file_browser_unbinds_machine_state_when_dismissed():
     """A closed file browser must not rebuild its footer on every jog state flip."""
     calls = []
-    fake_app = SimpleNamespace(unbind=lambda **kw: calls.append(sorted(kw)))
+    machine = SimpleNamespace(unbind=lambda **kw: calls.append(sorted(kw)))
     stub = SimpleNamespace(
         _bound_app=True,
+        _bound_machine=machine,
         _on_job_changed=lambda *a: None,
         _on_app_state=lambda *a: None,
     )
-    with patch("carveracontroller.ui.file_browser.FileBrowserPopup.App.get_running_app", return_value=fake_app):
-        FileBrowserPopup._unbind_app(stub)
-        FileBrowserPopup._unbind_app(stub)  # idempotent
+    FileBrowserPopup._unbind_app(stub)
+    FileBrowserPopup._unbind_app(stub)  # idempotent
     assert stub._bound_app is False
+    assert stub._bound_machine is None
     assert calls == [["selected_local_filename", "selected_remote_filename", "state"]]

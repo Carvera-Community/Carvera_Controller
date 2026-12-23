@@ -1,11 +1,10 @@
 """Camera frame display with host-side brightness, contrast and gamma."""
 
 import logging
-from io import BytesIO
 
 from kivy.animation import Animation
-from kivy.core.image import Image as CoreImage
 from kivy.graphics import Color, Line, PopMatrix, PushMatrix, Rectangle, RenderContext, Rotate
+from kivy.graphics.texture import Texture
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, NumericProperty, ObjectProperty
 from kivy.uix.widget import Widget
@@ -117,16 +116,20 @@ class CameraView(Widget):
             gamma=self._update_uniforms,
         )
 
-    def show_frame(self, jpeg):
-        """Decode one JPEG frame, dropping partial or garbled ones."""
-        try:
-            texture = CoreImage(BytesIO(jpeg), ext="jpg").texture
-        except Exception as exc:
-            logger.warning("Camera frame decode failed: %s", exc)
-            return
-        texture.mag_filter = "linear"
-        texture.min_filter = "linear"
-        self.texture = texture
+    def show_frame(self, frame):
+        """Upload one decoded RGB frame, reusing the texture while the size holds."""
+        width, height, pixels = frame
+        texture = self.texture
+        if texture is None or tuple(texture.size) != (width, height):
+            texture = Texture.create(size=(width, height), colorfmt="rgb")
+            texture.mag_filter = "linear"
+            texture.min_filter = "linear"
+            # Match CoreImage: image rows are top-down, Kivy samples bottom-up.
+            texture.flip_vertical()
+            self.texture = texture
+        texture.blit_buffer(pixels, colorfmt="rgb", bufferfmt="ubyte")
+        self.canvas.ask_update()
+        self._layout_frame()
 
     def _update_uniforms(self, *args):
         self.canvas["brightness"] = float(self.brightness)

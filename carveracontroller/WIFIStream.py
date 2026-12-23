@@ -11,6 +11,17 @@ logger = logging.getLogger(__name__)
 
 TCP_PORT = 2222
 UDP_PORT = 3333
+
+
+def split_host_port(address, default_port=TCP_PORT):
+    """Split ``host`` or ``host:port``. A missing port uses the Carvera default."""
+    text = (address or "").strip()
+    host, sep, port = text.rpartition(":")
+    if sep and port.isdigit():
+        return host, int(port)
+    return text, default_port
+
+
 BUFFER_SIZE = 1024
 SOCKET_TIMEOUT = 0.3  # s
 # Bound how long unacknowledged data (status polls included) may sit before the
@@ -44,8 +55,9 @@ class MachineDetector:
 
     def is_machine_busy(self, addr):
         """Tries to connect to the machine, if machine is available returns true else false"""
+        host, port = split_host_port(addr)
         try:
-            with socket.create_connection((addr, "2222"), timeout=1):
+            with socket.create_connection((host, port), timeout=1):
                 return False
         except (OSError, socket.timeout) as e:
             logger.error(f"Socket error: {e}")
@@ -59,7 +71,9 @@ class MachineDetector:
             self.machine_list = []
             self.machine_name_list = []
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.sock.settimeout(1)
+            # Non-blocking: check_for_responses() drains pending datagrams instead
+            # of waiting on recvfrom, which would stall the UI thread.
+            self.sock.setblocking(False)
             self.sock.bind((UDP_IP, UDP_PORT))
             self.t = self.tr = time.time()
         except:
@@ -68,18 +82,30 @@ class MachineDetector:
     def check_for_responses(self):
         try:
             if self.t - self.tr < 3:
-                fields = []
-                try:
-                    data, addr = self.sock.recvfrom(128)  # buffer size is 1024 bytes
-                    fields = data.decode("utf-8").split(",")
-                except:
-                    pass
-                if len(fields) > 3 and fields[0] not in self.machine_name_list:
-                    self.machine_name_list.append(fields[0])
-                    self.machine_list.append(
-                        {"machine": fields[0], "ip": fields[1], "port": int(fields[2]), "busy": fields[3] == "1"}
-                    )
-                    print(self.machine_list[-1])
+                # Drain every datagram that has arrived since the last poll. The
+                # socket is non-blocking, so recvfrom raises OSError once the queue
+                # is empty; a blocking read would freeze the UI thread for the whole
+                # timeout whenever no machine answers.
+                while True:
+                    try:
+                        data, addr = self.sock.recvfrom(128)
+                    except OSError:
+                        break
+                    try:
+                        fields = data.decode("utf-8").split(",")
+                        if len(fields) > 3 and fields[0] not in self.machine_name_list:
+                            machine = {
+                                "machine": fields[0],
+                                "ip": fields[1],
+                                "port": int(fields[2]),
+                                "busy": fields[3] == "1",
+                            }
+                            self.machine_name_list.append(fields[0])
+                            self.machine_list.append(machine)
+                            print(self.machine_list[-1])
+                    except ValueError:
+                        # Malformed datagram (bad UTF-8 or non-numeric port); skip it.
+                        continue
                 self.t = time.time()
                 return None
             self.sock.close()
@@ -120,9 +146,9 @@ class WIFIStream:
     # ----------------------------------------------------------------------
     def open(self, address):
         self.socket = socket.socket(family=socket.AF_INET, type=socket.SOCK_STREAM)
-        ip_port = address.split(":")
+        host, port = split_host_port(address)
         self.socket.settimeout(2)
-        self.socket.connect((address.split(":")[0], (int)(address.split(":")[1]) if len(ip_port) > 1 else TCP_PORT))
+        self.socket.connect((host, port))
         self.socket.settimeout(SOCKET_TIMEOUT)
         try:
             self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

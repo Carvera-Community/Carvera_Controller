@@ -24,6 +24,15 @@
         "default": "1"
     },
     {
+        "type": "options",
+        "title": "G-code and MDI Line Display",
+        "desc": "Wrap long G-code and MDI lines onto extra rows, or shorten them to a single line.",
+        "section": "carvera",
+        "key": "code_list_line_mode",
+        "default": "wrap",
+        "options": ["wrap", "shorten"]
+    },
+    {
         "type": "bool",
         "title": "Reverse mouse-wheel zoom",
         "desc": "Reverse direction of zoom on mouse wheel rotation.",

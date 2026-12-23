@@ -11,6 +11,7 @@ from kivy.properties import BooleanProperty, ListProperty, StringProperty
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.dropdown import DropDown
+from kivy.uix.filechooser import FileChooserProgressBase
 from kivy.uix.popup import Popup
 
 from carveracontroller import Utils
@@ -21,6 +22,10 @@ class LocalFilePickerDirButton(ButtonBehavior, BoxLayout):
     """Compact folder shortcut button (common/recent places dropdown)."""
 
     data_text = StringProperty("")
+
+
+class LocalFilePickerProgress(FileChooserProgressBase):
+    """Theme-aware directory loading overlay for the shared picker."""
 
 
 class LocalFilePickerSheet(BoxLayout):

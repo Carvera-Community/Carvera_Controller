@@ -263,7 +263,7 @@ class CMMWorkbenchPopup(ModalView):
             set_status_text=lambda v: setattr(self, "probing_status_text", v),
             on_is_probing_changed=self._on_probe_is_probing_changed,
             controller_abort=self.controller.abortCommand,
-            get_machine_state=lambda: App.get_running_app().state,
+            get_machine_state=lambda: App.get_running_app().session.state,
             on_timeout=self._on_probe_timeout_toast,
             on_invalid_state=self._on_probe_invalid_state,
         )
@@ -541,7 +541,7 @@ class CMMWorkbenchPopup(ModalView):
 
     def _idle_ok(self) -> bool:
         app = App.get_running_app()
-        return app.state == "Idle"
+        return app.session.state == "Idle"
 
     def _run_gcode_program(self, program: str):
         if self.is_probing:

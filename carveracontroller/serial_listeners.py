@@ -2,7 +2,7 @@
 Serial line notification for addons.
 
 Incoming lines from the machine are processed on a background thread in
-``Makera.monitorSerial()``.  After each line is read from
+``MachineSession.monitorSerial()``.  After each line is read from
 ``Controller.log``, ``dispatch_serial_line()`` forwards it to registered
 listeners on the **Kivy main thread** via ``Clock.schedule_once``.
 
