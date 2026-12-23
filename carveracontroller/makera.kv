@@ -1606,7 +1606,8 @@
                 disabled: not root.has_estimate
                 on_release: root.choose(2)
             Button:
-                text: tr._('Retry now')
+                id: retry_point
+                text: tr._('Retry Point')
                 on_release: root.choose(3)
             Button:
                 text: tr._('Park to charge')
@@ -1634,6 +1635,7 @@
             disabled: not root.can_pick_up
             on_release: root.choose(5)
         Button:
+            id: abort_job
             text: tr._('Abort job')
             size_hint_y: None
             height: dp(44)

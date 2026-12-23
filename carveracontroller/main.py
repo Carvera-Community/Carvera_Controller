@@ -3641,11 +3641,15 @@ class Makera(RelativeLayout):
     def _finish_pcb_review(self, run, approve=False, abort=False):
         if run is None or run is not self._pcb_run:
             return
+        active = run.active(self.controller)
+        run.closed = True
         self._pcb_run = None
         unregister_serial_listener(self._pcb_listener)
         if self._pcb_popup:
             self._pcb_popup.dismiss()
             self._pcb_popup = None
+        if not active:
+            return
         if approve and run.reviewing:
             self.controller.executeCommand(f"M376.1 Q{run.job}")
         elif abort and run.ready:
@@ -3665,7 +3669,9 @@ class Makera(RelativeLayout):
         run = self._pcb_run
         if not run:
             return
-        if line.startswith(("Halt Happened", "Aborted ", "Disconnected ", "File not found:", "ERROR:")):
+        if not run.active(self.controller) or line.startswith(
+            ("Halt Happened", "Aborted ", "Disconnected ", "File not found:", "ERROR:", "PCB rejected:")
+        ):
             self._finish_pcb_review(run)
             return
         ready = run.ready
@@ -3720,7 +3726,7 @@ class Makera(RelativeLayout):
             if start_line or not config["active"] or app.model != "C1" or app.has_4axis or app.lasering:
                 self.show_message_popup(tr._("PCB review requires a C1 leveling run from the beginning."), False)
                 return
-            run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"], adaptive)
+            run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"], adaptive, self.controller)
             self._pcb_listener = register_serial_listener(self._pcb_line)
             Clock.schedule_once(partial(self._pcb_timeout, run), 5)
             self.controller.executeCommand(f"M376 Q{run.job} R2")
@@ -7455,6 +7461,7 @@ class Makera(RelativeLayout):
 
             # check alarm and sleep status
             if app.state == "Alarm" or app.state == "Sleep":
+                self._finish_pcb_review(self._pcb_run)
                 if not self.alarm_triggered:
                     self.alarm_triggered = True
                     if app.state == "Alarm":

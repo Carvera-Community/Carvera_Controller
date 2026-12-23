@@ -9,11 +9,15 @@ from kivy.properties import BooleanProperty, StringProperty
 from kivy.uix.modalview import ModalView
 
 from carveracontroller.CNC import CNC
+from carveracontroller.Controller import NOT_CONNECTED
 from carveracontroller.translation import tr
 
 
 class PcbRun:
-    def __init__(self, filename, nx, ny, adaptive=True):
+    def __init__(self, filename, nx, ny, adaptive, controller):
+        self.stream = controller.stream
+        self.reader = controller.thread
+        self.closed = False
         self.filename = filename
         self.nx = nx
         self.ny = ny
@@ -34,7 +38,20 @@ class PcbRun:
         self.estimate = None
         self.description = ""
 
+    def active(self, controller):
+        # Reconnecting can reuse a USB transport, but starts a new reader thread.
+        return (
+            not self.closed
+            and self.stream is not None
+            and controller.stream is self.stream
+            and self.reader is not None
+            and controller.thread is self.reader
+            and CNC.vars["state"] not in ("Alarm", "Sleep", NOT_CONNECTED)
+        )
+
     def repair_command(self, action, seconds=0):
+        if self.closed or self.reviewing:
+            return None
         if seconds and (action != 4 or seconds not in (60, 300)):
             return None
         if self.state == "docked":
@@ -61,6 +78,8 @@ class PcbRun:
 
     def receive(self, line):
         """Handle replies for this job. The final review requires a complete grid."""
+        if self.closed:
+            return None
         fields = line.split()
         if len(fields) < 3 or fields[0] != "PCB" or fields[2] != str(self.job) or self.reviewing:
             return None
@@ -69,6 +88,11 @@ class PcbRun:
             return None
         if not self.ready:
             return None
+        if self.state not in ("scanning", "retrying", "picking"):
+            if fields[1] in ("POINT", "REVIEW"):
+                raise ValueError("Unresolved PCB point")
+            if fields[1] in ("MISS", "REPAIR"):
+                return None
         if fields[1] == "MISS":
             _, _, _, index, revision, x, y, cursor = fields
             index, revision, cursor = int(index), int(revision), int(cursor)
@@ -86,10 +110,10 @@ class PcbRun:
             progress = (tr._("Grid point") + f" {cursor + 1}/{total}" if cursor < total
                         else tr._("Surface recheck"))
             self.description = "\n".join([
-                progress + "  ·  " + tr._("No trigger after one retry"),
+                progress + "  ·  " + tr._("Probe did not trigger"),
                 f"X {x}    Y {y} mm   " + tr._("(machine coordinates)"),
                 tr._("Scan held at clearance. Check the probe and workholding."),
-                tr._("A fresh reference check is required before resuming."),
+                tr._("Retry checks the original reference, then resumes at this point."),
             ])
             return "repair"
         if fields[1] == "REPAIR":
@@ -156,8 +180,6 @@ class PcbRun:
                 raise ValueError("Incomplete PCB grid")
             if not all(math.isfinite(float(v)) for v in (reference, end)):
                 raise ValueError("Invalid PCB reference")
-            if self.state not in ("scanning", "retrying", "picking"):
-                raise ValueError("Unresolved PCB point")
             self.reviewing = True
             notes = [
                 tr._("Estimated") + f"   X{idx % self.nx + 1} Y{idx // self.nx + 1}   {value:+.4f} mm"
@@ -196,7 +218,7 @@ class PcbRepairPopup(ModalView):
         super().__init__(**kwargs)
         self.run = run
         self.controller = controller
-        self.cancel = cancel
+        self._cancel = cancel
         self.refresh()
 
     def on_open(self):
@@ -241,7 +263,13 @@ class PcbRepairPopup(ModalView):
 
         self.update_voltage()
 
+    def cancel(self):
+        if self.run.active(self.controller) and not self.run.reviewing:
+            self._cancel()
+
     def choose(self, action, seconds=0):
+        if not self.run.active(self.controller):
+            return
         command = self.run.repair_command(action, seconds)
         if command:
             self.refresh()
