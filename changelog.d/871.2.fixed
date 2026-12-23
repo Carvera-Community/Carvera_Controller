@@ -1,0 +1,1 @@
+Without scan margin, Z probe and auto leveling, a job with several WCS only goes to the path origin first when the tool is outside the area of the start WCS.

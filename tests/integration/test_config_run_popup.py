@@ -27,6 +27,8 @@ def test_config_run_widgets_and_layout(kivy_app):
     model = kivy_app.session.model
     community = kivy_app.session.is_community_firmware
     firmware = kivy_app.session.fw_version_digitized
+    cnc = kivy_app.session.controller.cnc
+    saved_extents = dict(cnc.wcs_extents)
     try:
         popup.load_config()
         pump_frames(3)
@@ -65,6 +67,20 @@ def test_config_run_widgets_and_layout(kivy_app):
         assert isinstance(popup.btn_leveling, Button)
         assert popup.lb_origin.text
         assert popup.lb_leveling.text_size[1] is None
+        assert popup.ids.origin_card.show_wcs_legend is True
+        # One WCS keeps the Work Origin title colour and needs no second list.
+        assert popup.ids.origin_card.show_dot is True
+        assert popup.ids.origin_card.wcs_legend.names == []
+        assert popup.ids.origin_card.wcs_legend.height == 0
+        cnc.wcs_extents = {"G54": [0, 10, 0, 10], "G55": [0, 10, 0, 10]}
+        popup.load_origin_label()
+        pump_frames(2)
+        assert popup.ids.origin_card.show_dot is False
+        assert popup.ids.origin_card.wcs_legend.names == ["G54", "G55"]
+        assert popup.ids.origin_card.wcs_legend.height > 0
+        cnc.wcs_extents = saved_extents
+        popup.load_origin_label()
+        pump_frames(1)
 
         was_margin = popup.cbx_margin.active
         popup.ids.margin_card.toggle_checkbox()
@@ -103,7 +119,7 @@ def test_config_run_widgets_and_layout(kivy_app):
         assert popup.ids.resume_card.collapsed is False
         assert popup.ids.resume_card.height > 0
         assert popup.ids.feature_switches_card.height > 0
-        assert popup.ids.background_section.spacing == popup.ids.origin_card.parent.spacing
+        assert popup.ids.background_section.spacing == popup.ids.origin_section.parent.spacing
         assert popup.ids.vacuum_switch_play.parent.height == 0
         assert popup.ids.ionizer_switch_play.parent.height > 0
         assert popup.ids.autoblow_switch_play.parent.height > 0
@@ -172,12 +188,40 @@ def test_config_run_widgets_and_layout(kivy_app):
         if popup._is_open:
             popup.dismiss()
         popup.mode = "Run"
+        cnc.wcs_extents = saved_extents
         kivy_app.session.model = model
         kivy_app.session.is_community_firmware = community
         kivy_app.session.fw_version_digitized = firmware
         kivy_app.session.lasering = False
         kivy_app.session.has_4axis = False
         popup.set_compact_from_window(width=1920)
+
+
+def test_origin_config_button_opens_the_origin_popup(kivy_app):
+    popup = kivy_app.root.coord_popup
+    origin = popup.origin_popup
+    try:
+        popup.load_config()
+        popup.open(animation=False)
+        pump_frames(3)
+        button = popup.btn_origin
+        warning = popup.ids.rotation_warning_row
+        assert popup.rotation_warning == ""
+        assert warning.height == 0
+        # The hidden warning sits under Work Origin. Its children keep a size
+        # unless collapsed, and a disabled leftover button would swallow the
+        # Config click.
+        touch = _ProbeTouch("probe", 21, button.center)
+        assert warning.on_touch_down(touch) is False
+        assert popup.ids.origin_section.on_touch_down(touch) is True
+        button.dispatch("on_release")
+        pump_frames(2)
+        assert origin._is_open
+    finally:
+        if origin._is_open:
+            origin.dismiss(animation=False)
+        if popup._is_open:
+            popup.dismiss(animation=False)
 
 
 def test_extout_switch_enables_when_firmware_flags_are_set_off_ui_thread(kivy_app):
