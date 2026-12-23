@@ -1574,7 +1574,7 @@
         padding: dp(18)
         spacing: dp(8)
         Label:
-            text: tr._('PCB scan paused · Check this point')
+            text: tr._('PCB scan paused · Missed trigger') if root.missed else tr._('PCB scan paused · Check this point')
             bold: True
             font_size: '20sp'
             size_hint_y: None
@@ -1600,6 +1600,8 @@
             spacing: dp(8)
             Button:
                 id: estimate
+                size_hint_x: 0 if root.missed else 1
+                opacity: 0 if root.missed else 1
                 text: tr._('Use estimate')
                 disabled: not root.has_estimate
                 on_release: root.choose(2)
@@ -1609,13 +1611,27 @@
             Button:
                 text: tr._('Park to charge')
                 on_release: root.choose(4)
+        BoxLayout:
+            size_hint_y: None
+            height: dp(48) if root.choosing else 0
+            opacity: 1 if root.choosing else 0
+            disabled: not root.choosing
+            spacing: dp(8)
+            Button:
+                id: charge_minute
+                text: tr._('Charge 1 min + resume')
+                on_release: root.choose(4, 60)
+            Button:
+                id: charge_long
+                text: tr._('Charge 5 min + resume')
+                on_release: root.choose(4, 300)
         Button:
             id: pickup
             text: tr._('Pick up probe and retry')
             size_hint_y: None
             height: dp(48) if root.docked else 0
             opacity: 1 if root.docked else 0
-            disabled: not root.docked
+            disabled: not root.can_pick_up
             on_release: root.choose(5)
         Button:
             text: tr._('Abort job')

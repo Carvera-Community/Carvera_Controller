@@ -1,1 +1,1 @@
-Original Carvera PCB probing can pause for a reference-based estimate or a selective retry, including after docking and recharging the wireless probe. Milling requires final map approval.
+Optional adaptive C1 PCB leveling with missed-touch retry, timed probe charging and operator map approval.

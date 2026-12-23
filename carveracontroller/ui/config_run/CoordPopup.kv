@@ -454,6 +454,18 @@
                     text: tr._('PCB probe and review')
                     text_size: self.size
                     valign: 'middle'
+                CheckBox:
+                    id: pcb_adaptive
+                    size_hint_x: None
+                    width: dp(40)
+                    active: True
+                    disabled: not pcb_review.active
+                Label:
+                    text: tr._('Adaptive')
+                    text_size: self.size
+                    valign: 'middle'
+                    disabled: not pcb_review.active
+                    size_hint_x: 0.55
             PopupActionButton:
                 size_hint_y: None
                 height: dp(40)
@@ -471,7 +483,7 @@
                 primary: True
                 on_release:
                     root.dismiss()
-                    if root.mode == 'Run': app.root.play(app.selected_remote_filename, root.txt_startline.text if root.cbx_startline.active else None, pcb_review.active)
+                    if root.mode == 'Run': app.root.play(app.selected_remote_filename, root.txt_startline.text if root.cbx_startline.active else None, pcb_review.active, pcb_adaptive.active)
                     else: app.root.apply()
                     app.root.content.transition.direction = 'right'
                     app.root.content.current = 'File'

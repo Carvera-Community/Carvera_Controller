@@ -1502,7 +1502,7 @@
       "parameters": {
         "R": {
           "required": false,
-          "description": "R1 requests the point recovery capability in the reply.",
+          "description": "R1 checks point repair. R2 checks missed-touch recovery, timed docking and adaptive scans.",
           "default": null
         },
         "Q": {
@@ -1569,6 +1569,11 @@
       "type": "mcode",
       "description": "Return wireless T0 to the charging holder while keeping playback held.",
       "parameters": {
+        "D": {
+          "required": false,
+          "description": "Minimum dock time in seconds (60 or 300). Omit for manual pickup.",
+          "default": null
+        },
         "Q": {
           "required": true,
           "description": "PCB job ID.",
@@ -3245,7 +3250,7 @@
       "parameters": {
         "U": {
           "required": false,
-          "description": "U1 with a matching PCB job enables operator recovery of suspect grid points.",
+          "description": "PCB job recovery mode. U1 enables spread repair, U2 adds missed-touch retry, U3 also enables adaptive sampling.",
           "default": null
         },
         "Q": {

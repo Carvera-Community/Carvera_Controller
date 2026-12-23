@@ -49,8 +49,8 @@ def test_missing_firmware_response(job, monkeypatch):
     run = root._pcb_run
     root._pcb_line(0, "PCB READY 0")
     root._pcb_timeout(run, 5)
-    root._pcb_line(0, f"PCB READY {run.job} R1")
-    assert sent == [f"M376 Q{run.job} R1"]
+    root._pcb_line(0, f"PCB READY {run.job} R2")
+    assert sent == [f"M376 Q{run.job} R2"]
     assert root._pcb_run is None
 
 
@@ -60,8 +60,8 @@ def test_review(job, decision, monkeypatch):
     monkeypatch.setattr(root, "show_message_popup", lambda *_: None)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    assert sent == [f"M376 Q{token} R1"]
-    dispatch_serial_line(0, f"PCB READY {token} R1")
+    assert sent == [f"M376 Q{token} R2"]
+    dispatch_serial_line(0, f"PCB READY {token} R2")
     pump_frames(2)
     assert any(f"Q{token}" in line and "M495" in line for line in sent)
     assert sent[-1].endswith(f" -Q{token}\n")
@@ -95,7 +95,7 @@ def test_abort_during_synchronous_probe(job, monkeypatch):
     monkeypatch.setattr(root.controller, "executeRealtime", sent.append)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    root._pcb_line(0, f"PCB READY {token} R1")
+    root._pcb_line(0, f"PCB READY {token} R2")
     root.abort_file()
     assert sent[-1] == 0x18
     assert root._pcb_run is None
@@ -106,7 +106,7 @@ def test_stale_or_duplicate_points(job, monkeypatch):
     monkeypatch.setattr(root, "show_message_popup", lambda *_: None)
     root.play("/sd/copper.nc", None, True)
     run = root._pcb_run
-    root._pcb_line(0, f"PCB READY {run.job} R1")
+    root._pcb_line(0, f"PCB READY {run.job} R2")
     root._pcb_line(0, "PCB POINT 0 0 0.5")
     assert not run.points
     root._pcb_line(0, f"PCB POINT {run.job} 0 0.0")
@@ -136,8 +136,8 @@ def start_repair(job, estimate="0.1925"):
     token = root._pcb_run.job
     root._pcb_line(0, f"PCB READY {token}")  # older firmware cannot hold for recovery
     assert len(sent) == 1
-    root._pcb_line(0, f"PCB READY {token} R1")
-    assert any(f"Q{token}U1" in line and "M495" in line for line in sent)
+    root._pcb_line(0, f"PCB READY {token} R2")
+    assert any(f"Q{token}U3" in line and "M495" in line for line in sent)
     dispatch_serial_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 -0.7050 {estimate}")
     pump_frames(3)
     popup = root._pcb_popup
@@ -189,3 +189,79 @@ def test_repeated_bad_point_keeps_job_held(job):
     popup.cancel()
     assert sent[-1] == "abort\n"
     assert root._pcb_run is None
+
+
+def start_miss(job, adaptive=True):
+    root, sent = job
+    root.coord_config["leveling"].update(x_points=5, y_points=5)
+    root.play("/sd/copper.nc", None, True, adaptive)
+    token = root._pcb_run.job
+    root._pcb_line(0, f"PCB READY {token} R1")
+    assert len(sent) == 1
+    root._pcb_line(0, f"PCB READY {token} R2")
+    assert any(f"Q{token}U{3 if adaptive else 2}" in line for line in sent)
+    root._pcb_line(0, f"PCB MISS {token} 20 1 -346.767 -173.818 20")
+    popup = root._pcb_popup
+    assert popup.missed and popup.choosing and "21/25" in popup.details
+    assert popup.ids.estimate.disabled and not popup.ids.charge_minute.disabled
+    popup.choose(2)
+    assert sent[-1].startswith("play ")
+    return token, popup
+
+
+@pytest.mark.parametrize("seconds", [60, 300])
+def test_miss_charge_resume(job, monkeypatch, seconds):
+    root, sent = job
+    now = [100.0]
+    monkeypatch.setattr("carveracontroller.pcb_review.monotonic", lambda: now[0])
+    token, popup = start_miss(job)
+    popup.ids["charge_minute" if seconds == 60 else "charge_long"].dispatch("on_release")
+    assert sent[-1] == f"M376.4 Q{token} I20 R1 D{seconds}"
+    root._pcb_line(0, f"PCB DOCKED {token} 20 1")
+    assert popup.docked and popup.ids.pickup.disabled
+    root._pcb_line(0, f"PCB POWER {token} 20 1 {seconds} 3.75 0")
+    assert f"{seconds // 60}:00" in popup.status
+    now[0] += seconds
+    popup.update_voltage()
+    popup.choose(5)
+    root._pcb_line(0, f"PCB POWER {token} 20 0 0 3.95 1")
+    root._pcb_line(0, f"PCB POWER {token} 20 1 0 3.60 0")
+    assert sent[-1].startswith("M376.4")
+    for _ in range(2):
+        root._pcb_line(0, f"PCB POWER {token} 20 1 0 3.80 1")
+    assert sent.count(f"M376.5 Q{token} I20 R1") == 1
+    for i in range(25):
+        root._pcb_line(0, f"PCB POINT {token} {i} 0.012")
+    root._pcb_line(0, f"PCB REVIEW {token} 5 5 0.015 0.016 1 0")
+    assert root._pcb_run.reviewing
+    assert not any("M376.1" in cmd for cmd in sent)
+    root._pcb_popup.confirm()
+    assert sent[-1] == f"M376.1 Q{token}"
+
+
+def test_expired_or_disconnected_charge(job, monkeypatch):
+    root, sent = job
+    now = [100.0]
+    monkeypatch.setattr("carveracontroller.pcb_review.monotonic", lambda: now[0])
+    token, popup = start_miss(job, adaptive=False)
+    popup.choose(4, 60)
+    root._pcb_line(0, f"PCB DOCKED {token} 20 1")
+    now[0] += 95
+    root._pcb_line(0, f"PCB POWER {token} 20 1 0 3.95 1")
+    assert popup.can_pick_up and "expired" in popup.status
+    now[0] += 6
+    popup.choose(5)
+    root._pcb_line(0, "Disconnected from machine")
+    root._pcb_line(0, f"PCB POWER {token} 20 1 0 3.95 1")
+    assert root._pcb_run is None and sent[-1].startswith("M376.4")
+
+
+def test_repeat_miss_manual_retry(job):
+    root, sent = job
+    token, popup = start_miss(job)
+    popup.choose(3)
+    assert sent[-1] == f"M376.3 Q{token} I20 R1"
+    root._pcb_line(0, f"PCB MISS {token} 20 2 -346.767 -173.818 20")
+    assert popup.choosing
+    popup.cancel()
+    assert sent[-1] == "abort\n"

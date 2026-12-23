@@ -2,6 +2,7 @@
 
 import math
 import secrets
+from time import monotonic
 
 from kivy.clock import Clock
 from kivy.properties import BooleanProperty, StringProperty
@@ -12,12 +13,18 @@ from carveracontroller.translation import tr
 
 
 class PcbRun:
-    def __init__(self, filename, nx, ny):
+    def __init__(self, filename, nx, ny, adaptive=True):
         self.filename = filename
         self.nx = nx
         self.ny = ny
         self.job = secrets.randbelow(900000) + 100000
         self.points = {}
+        self.adaptive = adaptive
+        self.missed = False
+        self.charge_seconds = 0
+        self.docked_at = self.report_at = None
+        self.remaining = None
+        self.pickup_ready = False
         self.ready = False
         self.reviewing = False
         self.index = 0
@@ -27,25 +34,64 @@ class PcbRun:
         self.estimate = None
         self.description = ""
 
-    def repair_command(self, action):
+    def repair_command(self, action, seconds=0):
+        if seconds and (action != 4 or seconds not in (60, 300)):
+            return None
         if self.state == "docked":
-            if action != 5:
+            if action != 5 or (self.charge_seconds and not self.fresh_power()):
                 return None
         elif self.state != "point" or action not in (2, 3, 4) or (action == 2 and self.estimate is None):
             return None
+        if action == 4:
+            self.charge_seconds = seconds
+            self.docked_at = self.report_at = self.remaining = None
+            self.pickup_ready = False
         self.state = {2: "estimating", 3: "retrying", 4: "parking", 5: "picking"}[action]
-        return f"M376.{action} Q{self.job} I{self.index} R{self.revision}"
+        duration = f" D{seconds}" if seconds else ""
+        return f"M376.{action} Q{self.job} I{self.index} R{self.revision}{duration}"
+
+    def fresh_power(self):
+        return self.pickup_ready and self.report_at is not None and monotonic() - self.report_at < 5
+
+    def auto_pickup(self):
+        if self.state != "docked" or not self.charge_seconds or not self.fresh_power():
+            return False
+        elapsed = monotonic() - self.docked_at
+        return self.charge_seconds <= elapsed <= self.charge_seconds + 30
 
     def receive(self, line):
         """Handle replies for this job. The final review requires a complete grid."""
         fields = line.split()
         if len(fields) < 3 or fields[0] != "PCB" or fields[2] != str(self.job) or self.reviewing:
             return None
-        if fields[1] == "READY" and fields[3:] == ["R1"]:
+        if fields[1] == "READY" and fields[3:] == ["R2"]:
             self.ready = True
             return None
         if not self.ready:
             return None
+        if fields[1] == "MISS":
+            _, _, _, index, revision, x, y, cursor = fields
+            index, revision, cursor = int(index), int(revision), int(cursor)
+            if revision <= self.revision:
+                return None
+            total = self.nx * self.ny
+            if (not 0 < index < total or not 0 < cursor <= total or self.points
+                    or not all(math.isfinite(float(v)) for v in (x, y))):
+                raise ValueError("Invalid missed PCB point")
+            row, col = divmod(cursor, self.nx)
+            if cursor < total and index != row * self.nx + (self.nx - 1 - col if row % 2 else col):
+                raise ValueError("PCB scan position mismatch")
+            self.index, self.revision = index, revision
+            self.state, self.missed, self.estimate = "point", True, None
+            progress = (tr._("Grid point") + f" {cursor + 1}/{total}" if cursor < total
+                        else tr._("Surface recheck"))
+            self.description = "\n".join([
+                progress + "  ·  " + tr._("No trigger after one retry"),
+                f"X {x}    Y {y} mm   " + tr._("(machine coordinates)"),
+                tr._("Scan held at clearance. Check the probe and workholding."),
+                tr._("A fresh reference check is required before resuming."),
+            ])
+            return "repair"
         if fields[1] == "REPAIR":
             _, _, _, index, revision, x, y, reference, measured, estimate = fields
             if int(revision) <= self.revision:
@@ -54,6 +100,7 @@ class PcbRun:
                 raise ValueError("Invalid repair index")
             if not all(math.isfinite(float(v)) for v in (x, y, reference)):
                 raise ValueError("Invalid repair coordinates")
+            self.missed = False
             self.index = int(index)
             self.revision = int(revision)
             self.state = "point"
@@ -71,9 +118,25 @@ class PcbRun:
             return "repair"
         if fields[1] == "DOCKED":
             if self.state == "parking" and fields[3:] == [str(self.index), str(self.revision)]:
+                self.docked_at = monotonic()
                 self.state = "docked"
                 return "repair"
             return None
+        if fields[1] in ("POWER", "WAIT"):
+            if not self.charge_seconds or fields[3:5] != [str(self.index), str(self.revision)]:
+                return None
+            if fields[1] == "WAIT" and self.state == "picking":
+                self.state, self.pickup_ready = "docked", False
+                return "repair"
+            if fields[1] != "POWER" or self.state != "docked":
+                return None
+            _, _, _, _, _, remaining, voltage, ready = fields
+            seconds = int(remaining)
+            if not 0 <= seconds <= self.charge_seconds or not 0 < float(voltage) <= 4.2:
+                raise ValueError("Invalid dock report")
+            self.remaining, self.report_at = seconds, monotonic()
+            self.pickup_ready = seconds == 0 and ready == "1" and float(voltage) >= 3.7
+            return "power"
         if fields[1] == "ESTIMATED":
             _, _, _, index, value = fields
             if self.state != "estimating" or int(index) != self.index or not math.isfinite(float(value)):
@@ -126,6 +189,8 @@ class PcbRepairPopup(ModalView):
     choosing = BooleanProperty(False)
     docked = BooleanProperty(False)
     has_estimate = BooleanProperty(False)
+    missed = BooleanProperty(False)
+    can_pick_up = BooleanProperty(False)
 
     def __init__(self, run, controller, cancel, **kwargs):
         super().__init__(**kwargs)
@@ -145,14 +210,28 @@ class PcbRepairPopup(ModalView):
         voltage = CNC.vars.get("wpvoltage", 0)
         self.voltage = tr._("Last reported probe voltage") + (f"   {voltage:.2f} V" if voltage else "   —")
 
+        run = self.run
+        self.can_pick_up = self.docked and (not run.charge_seconds or run.fresh_power())
+        if self.docked and run.charge_seconds:
+            if run.remaining is None:
+                self.status = tr._("Docked. Waiting for the first probe voltage report.")
+            else:
+                left = max(0, run.remaining - int(monotonic() - run.report_at))
+                if monotonic() - run.docked_at > run.charge_seconds + 30:
+                    self.status = tr._("Auto pickup expired. Confirm pickup after a fresh report of at least 3.70 V.")
+                elif left:
+                    self.status = tr._("Automatic pickup and retry in at least") + f" {left // 60}:{left % 60:02d}"
+                else:
+                    self.status = tr._("Awaiting a fresh reading of at least 3.70 V before automatic pickup.")
+
     def refresh(self):
-        self.update_voltage()
+        self.missed = self.run.missed
         self.details = self.run.description
         self.choosing = self.run.state == "point"
         self.docked = self.run.state == "docked"
         self.has_estimate = self.run.estimate is not None
         self.status = {
-            "point": tr._("Inspect the board. Keep the clamps and origin unchanged."),
+            "point": tr._("Timed charging authorizes automatic pickup and retry. Stay clear and supervise."),
             "parking": tr._("Returning the probe to its charging holder…"),
             "docked": tr._("Check the charge indicator. When charged, pick up T0 to calibrate and retry."),
             "picking": tr._("Picking up T0, calibrating and checking the original reference…"),
@@ -160,8 +239,10 @@ class PcbRepairPopup(ModalView):
             "estimating": tr._("Checking the corrected map…"),
         }[self.run.state]
 
-    def choose(self, action):
-        command = self.run.repair_command(action)
+        self.update_voltage()
+
+    def choose(self, action, seconds=0):
+        command = self.run.repair_command(action, seconds)
         if command:
             self.refresh()
             self.controller.executeCommand(command)

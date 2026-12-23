@@ -3688,6 +3688,11 @@ class Makera(RelativeLayout):
                 self._finish_pcb_review(run)
                 return
             self._queue_play(run.filename, None, run.job)
+        elif message == "power":
+            if self._pcb_popup and self._pcb_popup.run is run:
+                self._pcb_popup.refresh()
+                if run.auto_pickup() and run.filename == App.get_running_app().selected_remote_filename:
+                    self._pcb_popup.choose(5)
         elif message == "repair":
             if self._pcb_popup:
                 self._pcb_popup.refresh()
@@ -3706,7 +3711,7 @@ class Makera(RelativeLayout):
             popup.cancel = partial(self._finish_pcb_review, run, abort=True)
             popup.open()
 
-    def play(self, file_name, start_line, pcb_review=False):
+    def play(self, file_name, start_line, pcb_review=False, adaptive=True):
         if tutorial_blocks_motion() or self._pcb_run:
             return
         if pcb_review:
@@ -3715,10 +3720,10 @@ class Makera(RelativeLayout):
             if start_line or not config["active"] or app.model != "C1" or app.has_4axis or app.lasering:
                 self.show_message_popup(tr._("PCB review requires a C1 leveling run from the beginning."), False)
                 return
-            run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"])
+            run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"], adaptive)
             self._pcb_listener = register_serial_listener(self._pcb_line)
             Clock.schedule_once(partial(self._pcb_timeout, run), 5)
-            self.controller.executeCommand(f"M376 Q{run.job} R1")
+            self.controller.executeCommand(f"M376 Q{run.job} R2")
             return
         self._queue_play(file_name, start_line)
 
@@ -3796,6 +3801,7 @@ class Makera(RelativeLayout):
             ],
             self.upcoming_tool,
             pcb_job=pcb_job,
+            pcb_adaptive=bool(pcb_job and self._pcb_run and self._pcb_run.adaptive),
         )
 
         # change back to last tool if needed

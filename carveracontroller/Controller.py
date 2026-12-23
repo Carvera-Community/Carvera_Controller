@@ -341,6 +341,7 @@ class Controller:
         auto_level_offsets=None,
         upcoming_tool=0,
         pcb_job=None,
+        pcb_adaptive=False,
     ):
         if not (margin or zprobe or leveling or goto_origin):
             return
@@ -375,7 +376,7 @@ class Controller:
                 h,
             )
             if pcb_job:
-                cmd += f"Q{pcb_job}U1"
+                cmd += f"Q{pcb_job}U{3 if pcb_adaptive else 2}"
         if goto_origin:
             cmd = cmd + "P1"
             # Include the first tool number so firmware can do tool change/TLO before going to origin
