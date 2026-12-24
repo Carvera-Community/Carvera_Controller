@@ -1,9 +1,8 @@
 #:import tr carveracontroller.__main__.tr
 #:import Window kivy.core.window.Window
-#:import hexcolor kivy.utils.get_color_from_hex
 
 <PcbCaption@Label>:
-    color: hexcolor('AEBDCC')
+    color: app.theme.text_secondary
     font_size: '14sp'
     halign: 'left'
     valign: 'middle'
@@ -17,8 +16,8 @@
     background_normal: ''
     background_down: ''
     background_disabled_normal: ''
-    background_color: hexcolor('34485D') if self.state == 'normal' else hexcolor('456581')
-    disabled_color: hexcolor('A6B7C8')
+    background_color: app.theme.control if self.state == 'normal' else app.theme.row_selected
+    disabled_color: app.theme.text_muted
     opacity: .5 if self.disabled else 1
 
 <PcbNumber@TextInput>:
@@ -27,16 +26,16 @@
     padding: dp(10), max(0, (self.height - self.line_height)/2)
     background_normal: ''
     background_active: ''
-    background_color: hexcolor('101B27')
-    foreground_color: hexcolor('F5FAFF')
-    disabled_foreground_color: hexcolor('A6B7C8')
-    cursor_color: hexcolor('7CE3D1')
+    background_color: app.theme.panel_inset
+    foreground_color: app.theme.text
+    disabled_foreground_color: app.theme.text_muted
+    cursor_color: app.theme.accent_text
 
 <PcbMapPopup>:
     auto_dismiss: False
     background: ''
-    background_color: hexcolor('111E2C')
-    overlay_color: 0, 0, 0, .68
+    background_color: app.theme.panel_deep
+    overlay_color: app.theme.overlay_strong
     size_hint: None, None
     size: min(dp(1160), Window.width * .96), min(dp(740), Window.height * .94)
     BoxLayout:
@@ -51,7 +50,7 @@
                 height: dp(36)
                 font_size: '24sp'
                 bold: True
-                color: 1, 1, 1, 1
+                color: app.theme.text
             PcbCaption:
                 height: dp(36)
                 text: root.heading
@@ -70,7 +69,7 @@
                     PcbCaption:
                         height: dp(36)
                         text: tr._('Z offsets  /  mm      ·      Back of board')
-                        color: hexcolor('81E0CD')
+                        color: app.theme.info_text
                     PcbAction:
                         id: compare
                         size_hint_x: None
@@ -89,7 +88,7 @@
                 bar_width: dp(5)
                 canvas.before:
                     Color:
-                        rgba: hexcolor('1D2D3E')
+                        rgba: app.theme.surface_raised
                     RoundedRectangle:
                         pos: self.pos
                         size: self.size
@@ -102,18 +101,18 @@
                     padding: dp(17)
                     PcbCaption:
                         text: tr._('SELECTED POINT')
-                        color: hexcolor('81E0CD')
+                        color: app.theme.info_text
                         font_size: '13sp'
                     PcbCaption:
                         text: root.point
-                        color: 1, 1, 1, 1
+                        color: app.theme.text
                         font_size: '19sp'
                         bold: True
                     PcbCaption:
                         text: root.location
                     PcbCaption:
                         text: root.reading
-                        color: 1, 1, 1, 1
+                        color: app.theme.text
                         font_size: '16sp'
                     BoxLayout:
                         size_hint_y: None
@@ -134,14 +133,14 @@
                         PcbCaption:
                             height: dp(36)
                             text: root.delta
-                            color: hexcolor('FFCC84')
+                            color: app.theme.warning_text
                         PcbAction:
                             id: restore
                             text: tr._('Restore')
                             on_release: root.adjust('restore')
                     PcbCaption:
                         text: tr._('CAP ALL HIGH POINTS  /  mm')
-                        color: hexcolor('81E0CD')
+                        color: app.theme.info_text
                         font_size: '13sp'
                         height: dp(40)
                         valign: 'bottom'
@@ -174,11 +173,11 @@
                             on_release: root.adjust('reset')
                     PcbCaption:
                         text: root.change_summary
-                        color: 1, 1, 1, 1
+                        color: app.theme.text
                         height: dp(42)
         PcbCaption:
             text: root.notice
-            color: hexcolor('FFCC84')
+            color: app.theme.warning_text
             font_size: '15sp'
             height: dp(39)
             shorten: False
@@ -188,19 +187,21 @@
             spacing: dp(14)
             PcbAction:
                 text: tr._('Abort job')
-                color: hexcolor('FFD2CB')
-                background_color: hexcolor('593A42')
+                color: app.theme.text_on_fill
+                background_color: app.theme.danger
                 on_release: root.cancel()
             Widget:
                 size_hint_x: .8
             PcbAction:
                 id: send
                 text: tr._('Send edits')
-                background_color: hexcolor('167878')
+                color: app.theme.text_on_fill
+                background_color: app.theme.success_fill
                 on_release: root.send()
             PcbAction:
                 id: start_mill
                 text: tr._('Approve & start milling')
                 size_hint_x: 1.35
-                background_color: hexcolor('266198')
+                color: app.theme.text_on_fill
+                background_color: app.theme.primary
                 on_release: root.confirm()

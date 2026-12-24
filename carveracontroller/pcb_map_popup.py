@@ -11,9 +11,9 @@ from kivy.utils import get_color_from_hex
 
 from carveracontroller.pcb_height import mm, units
 from carveracontroller.translation import tr
+from carveracontroller.ui.theme import get_theme
 
 INK = get_color_from_hex("0D1B29")
-MUTED = get_color_from_hex("A7BACC")
 RAMP = [get_color_from_hex(c) for c in ("88A5FF", "67C7ED", "67DEC2", "C5E58A", "FFBE62")]
 
 
@@ -54,11 +54,11 @@ class PcbHeatmap(Widget):
                 return True
         return super().on_touch_down(touch)
 
-    def caption(self, text, x, y, size, color=MUTED, bold=False):
+    def caption(self, text, x, y, size, color=None, bold=False):
         label = CoreLabel(text=text, font_size=size, bold=bold)
         label.refresh()
         w, h = label.texture.size
-        Color(*color)
+        Color(*(color or get_theme().text_secondary))
         Rectangle(texture=label.texture, pos=(round(x - w / 2), round(y - h / 2)), size=(w, h))
 
     def draw(self, *_):
@@ -86,7 +86,7 @@ class PcbHeatmap(Widget):
                     Color(*shade(t))
                     RoundedRectangle(pos=(x, y), size=(w, h), radius=[dp(5)])
                     if i == self.popup.selected:
-                        Color(1, 1, 1)
+                        Color(*get_theme().text_on_fill)
                         Line(rounded_rectangle=(x, y, w, h, dp(5)), width=dp(1.6))
                         Color(*INK)
                         Line(rounded_rectangle=(x + dp(2), y + dp(2), w - dp(4), h - dp(4), dp(4)), width=dp(1.4))
