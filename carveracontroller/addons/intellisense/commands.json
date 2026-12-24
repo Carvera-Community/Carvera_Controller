@@ -1520,6 +1520,11 @@
           "required": true,
           "description": "Job ID from 1 to 999999.",
           "default": null
+        },
+        "R": {
+          "required": false,
+          "description": "Verified edit count. Required for an edited map.",
+          "default": 0
         }
       }
     },
@@ -1608,6 +1613,37 @@
         "R": {
           "required": true,
           "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M376.6": {
+      "type": "mcode",
+      "description": "Edit a held PCB grid without starting milling. Wait for each PCB EDIT response.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "Pending C1 PCB job ID.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "One-based sequence in this edit batch.",
+          "default": null
+        },
+        "L": {
+          "required": true,
+          "description": "Total edits in the batch.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Row-major point index, strictly increasing. Zero is locked.",
+          "default": null
+        },
+        "V": {
+          "required": true,
+          "description": "Signed offset in units of 0.0001 mm, within 0.100 mm of the reading.",
           "default": null
         }
       }

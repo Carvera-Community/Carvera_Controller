@@ -10,6 +10,7 @@ from kivy.uix.modalview import ModalView
 
 from carveracontroller.CNC import CNC
 from carveracontroller.Controller import NOT_CONNECTED
+from carveracontroller.pcb_height import HeightMap
 from carveracontroller.translation import tr
 
 
@@ -23,6 +24,7 @@ class PcbRun:
         self.ny = ny
         self.job = secrets.randbelow(900000) + 100000
         self.points = {}
+        self.geometry = self.height_map = None
         self.adaptive = adaptive
         self.missed = False
         self.charge_seconds = 0
@@ -81,7 +83,12 @@ class PcbRun:
         if self.closed:
             return None
         fields = line.split()
-        if len(fields) < 3 or fields[0] != "PCB" or fields[2] != str(self.job) or self.reviewing:
+        if len(fields) < 3 or fields[0] != "PCB" or fields[2] != str(self.job):
+            return None
+        if self.reviewing:
+            if fields[1] == "EDIT":
+                self.height_map.acknowledge(fields[3:])
+                return "edit"
             return None
         if fields[1] == "READY" and fields[3:] == ["R2"]:
             self.ready = True
@@ -168,6 +175,11 @@ class PcbRun:
             self.estimates[self.index] = float(value)
             self.state = "scanning"
             return None
+        if fields[1] == "EDITABLE" and fields[3:4] == ["1"]:
+            x, y, dx, dy = map(float, fields[4:])
+            if self.geometry or not all(map(math.isfinite, (x, y, dx, dy))) or not dx or not dy:
+                raise ValueError("Invalid grid geometry")
+            self.geometry = x, y, dx, dy
         if fields[1] == "POINT":
             _, _, _, index, value = fields
             index, value = int(index), float(value)
@@ -181,27 +193,10 @@ class PcbRun:
             if not all(math.isfinite(float(v)) for v in (reference, end)):
                 raise ValueError("Invalid PCB reference")
             self.reviewing = True
-            notes = [
-                tr._("Estimated") + f"   X{idx % self.nx + 1} Y{idx // self.nx + 1}   {value:+.4f} mm"
-                for idx, value in self.estimates.items()
-                if self.points[idx] == value
-            ]
-            rows = [
-                "   ".join(f"{self.points[y * self.nx + x]:+.3f}" for x in range(self.nx))
-                for y in reversed(range(self.ny))
-            ]
-            return "\n".join(
-                [
-                    self.filename,
-                    tr._("Reference at start and finish (mm)") + f"   {reference}   {end}",
-                    tr._("Retries") + f"   {int(retries)}     " + tr._("Surface rechecks") + f"   {int(checks)}",
-                    tr._("Offsets in mm, back row first, X increasing to the right"),
-                    *rows,
-                    *notes,
-                    "",
-                    tr._("Check for dips, holes and clamp movement. Confirm starts milling. Cancel aborts the job."),
-                ]
-            )
+            self.height_map = HeightMap(self)
+            self.reference, self.end = reference, end
+            self.retries, self.rechecks = int(retries), int(checks)
+            return "review"
 
 
 class PcbRepairPopup(ModalView):

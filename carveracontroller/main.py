@@ -173,6 +173,7 @@ from carveracontroller.addons.stock.stock_defaults import (
 from carveracontroller.addons.stock.stock_estimate import auto_stock_for_loaded_file, header_stock_usable
 from carveracontroller.addons.stock.ui.StockSettingsPopup import StockSettingsPopup
 from carveracontroller.documentation import resolve_documentation_url
+from carveracontroller.pcb_map_popup import PcbMapPopup
 from carveracontroller.pcb_review import PcbRepairPopup, PcbRun
 from carveracontroller.serial_listeners import (
     dispatch_serial_line,
@@ -3642,6 +3643,8 @@ class Makera(RelativeLayout):
         if run is None or run is not self._pcb_run:
             return
         active = run.active(self.controller)
+        if approve and active and (not run.reviewing or not run.height_map.can_approve):
+            return
         run.closed = True
         self._pcb_run = None
         unregister_serial_listener(self._pcb_listener)
@@ -3651,9 +3654,26 @@ class Makera(RelativeLayout):
         if not active:
             return
         if approve and run.reviewing:
-            self.controller.executeCommand(f"M376.1 Q{run.job}")
+            verified = run.height_map.verified
+            suffix = f" R{verified}" if verified else ""
+            self.controller.executeCommand(f"M376.1 Q{run.job}{suffix}")
         elif abort and run.ready:
             self.controller.abortCommand()
+
+    def _send_pcb_edit(self, run):
+        if run is not self._pcb_run or not run.active(self.controller):
+            self._finish_pcb_review(run)
+            return
+        grid = run.height_map
+        self._pcb_popup.progress()
+        if not grid.can_approve:
+            self.controller.executeCommand(grid.command())
+            Clock.schedule_once(partial(self._pcb_edit_timeout, run, grid.verified), 10)
+
+    def _pcb_edit_timeout(self, run, verified, _dt):
+        if self._pcb_run is run and run.height_map.verified == verified and not run.height_map.can_approve:
+            self._finish_pcb_review(run, abort=True)
+            self.show_message_popup(tr._("PCB edit unverified. Start a fresh scan."), False)
 
     def _pcb_timeout(self, run, _dt):
         if self._pcb_run is run and not run.ready:
@@ -3705,17 +3725,18 @@ class Makera(RelativeLayout):
             else:
                 self._pcb_popup = PcbRepairPopup(run, self.controller, self.abort_file)
                 self._pcb_popup.open()
-        elif message:
+        elif message == "edit":
+            self._send_pcb_edit(run)
+        elif message == "review":
             if self._pcb_popup:
                 self._pcb_popup.dismiss()
-            popup = self._pcb_popup = ConfirmPopup()
-            popup.size_hint = (0.9, 0.85)
-            popup.pos_hint = {"center_x": 0.5, "center_y": 0.5}
-            popup.lb_title.text = tr._("Review PCB height map before milling")
-            popup.lb_content.text = message
-            popup.confirm = partial(self._finish_pcb_review, run, approve=True)
-            popup.cancel = partial(self._finish_pcb_review, run, abort=True)
-            popup.open()
+            self._pcb_popup = PcbMapPopup(
+                run,
+                partial(self._send_pcb_edit, run),
+                partial(self._finish_pcb_review, run, approve=True),
+                partial(self._finish_pcb_review, run, abort=True),
+            )
+            self._pcb_popup.open()
 
     def play(self, file_name, start_line, pcb_review=False, adaptive=True):
         if tutorial_blocks_motion() or self._pcb_run:
