@@ -156,7 +156,13 @@ from carveracontroller.addons.stock.stock_defaults import (
 from carveracontroller.addons.stock.stock_estimate import auto_stock_for_loaded_file, header_stock_usable
 from carveracontroller.addons.stock.ui.StockSettingsPopup import StockSettingsPopup
 from carveracontroller.documentation import resolve_documentation_url
-from carveracontroller.serial_listeners import dispatch_serial_line
+from carveracontroller.pcb_map_popup import PcbMapPopup
+from carveracontroller.pcb_review import PcbRepairPopup, PcbRun
+from carveracontroller.serial_listeners import (
+    dispatch_serial_line,
+    register_serial_listener,
+    unregister_serial_listener,
+)
 from carveracontroller.timelapse import format_timelapse_status, timelapse_is_recording
 from carveracontroller.ui.config_run import CoordPopup
 from carveracontroller.ui.config_run.CoordPopup import load_zprobe_settings, save_zprobe_settings
@@ -1309,10 +1315,10 @@ class AutoLevelPopup(ModalView):
         y_steps = int(self.sp_y_points.text)
         self.lb_min_x.text = "{:.2f}".format(CNC.vars["xmin"])
         self.lb_max_x.text = "{:.2f}".format(CNC.vars["xmax"])
-        self.lb_step_x.text = "{:.2f}".format((CNC.vars["xmax"] - CNC.vars["xmin"]) * 1.0 / x_steps)
+        self.lb_step_x.text = "{:.2f}".format((CNC.vars["xmax"] - CNC.vars["xmin"]) / max(1, x_steps - 1))
         self.lb_min_y.text = "{:.2f}".format(CNC.vars["ymin"])
         self.lb_max_y.text = "{:.2f}".format(CNC.vars["ymax"])
-        self.lb_step_y.text = "{:.2f}".format((CNC.vars["ymax"] - CNC.vars["ymin"]) * 1.0 / y_steps)
+        self.lb_step_y.text = "{:.2f}".format((CNC.vars["ymax"] - CNC.vars["ymin"]) / max(1, y_steps - 1))
 
     def init_and_open(self, execute=False):
         self.execute = execute
@@ -3616,6 +3622,8 @@ class MachineSession(RelativeLayout):
 
     def shutdown_session(self, save_window=True):
         """Close this connection and release the resources it owns."""
+        if getattr(self, "_pcb_run", None):
+            self._finish_pcb_review(self._pcb_run)
         stop_syntax = getattr(self, "_stop_syntax_theme", None)
         if stop_syntax is not None:
             stop_syntax()
@@ -4388,7 +4396,140 @@ class MachineSession(RelativeLayout):
         threading.Thread(target=_run, daemon=True, name=f"playback-event-{event}").start()
 
     # -----------------------------------------------------------------------
-    def play(self, file_name, start_line):
+    _pcb_run = None
+    _pcb_popup = None
+
+    def abort_file(self):
+        run = self._pcb_run
+        if run and run.ready and not run.reviewing and run.state not in ("point", "docked"):
+            # The synchronous G32 loop services realtime halt during motion.
+            # A text abort waits for the main loop to return.
+            self._finish_pcb_review(run)
+            self.controller.estopCommand()
+        else:
+            self._finish_pcb_review(run)
+            self.controller.abortCommand()
+
+    def _finish_pcb_review(self, run, approve=False, abort=False):
+        if run is None or run is not self._pcb_run:
+            return
+        active = run.active(self.controller)
+        if approve and active and (not run.reviewing or not run.height_map.can_approve):
+            return
+        run.closed = True
+        self._pcb_run = None
+        unregister_serial_listener(self._pcb_listener)
+        if self._pcb_popup:
+            self._pcb_popup.dismiss()
+            self._pcb_popup = None
+        if not active:
+            return
+        if approve and run.reviewing:
+            verified = run.height_map.verified
+            suffix = f" R{verified}" if verified else ""
+            self.controller.executeCommand(f"M377.1 Q{run.job}{suffix}")
+        elif abort and run.ready:
+            self.controller.abortCommand()
+
+    def _send_pcb_edit(self, run):
+        if run is not self._pcb_run or not run.active(self.controller):
+            self._finish_pcb_review(run)
+            return
+        grid = run.height_map
+        self._pcb_popup.progress()
+        if not grid.can_approve:
+            self.controller.executeCommand(grid.command())
+            Clock.schedule_once(partial(self._pcb_edit_timeout, run, grid.verified), 10)
+
+    def _pcb_edit_timeout(self, run, verified, _dt):
+        if self._pcb_run is run and run.height_map.verified == verified and not run.height_map.can_approve:
+            self._finish_pcb_review(run, abort=True)
+            self.show_message_popup(tr._("PCB edit unverified. Start a fresh scan."), False)
+
+    def _pcb_timeout(self, run, _dt):
+        if self._pcb_run is run and not run.ready:
+            self._finish_pcb_review(run)
+            self.show_message_popup(
+                tr._(
+                    "PCB recovery support was not confirmed. Check the firmware version and connection. Job not started."
+                ),
+                False,
+            )
+
+    def _pcb_line(self, kind, line):
+        run = self._pcb_run
+        if not run:
+            return
+        if not run.active(self.controller) or line.startswith(
+            ("Halt Happened", "Aborted ", "Disconnected ", "File not found:", "ERROR:", "PCB rejected:")
+        ):
+            self._finish_pcb_review(run)
+            return
+        ready = run.ready
+        try:
+            message = run.receive(line)
+        except ValueError:
+            self._finish_pcb_review(run, abort=True)
+            self.show_message_popup(tr._("Incomplete or invalid PCB map. Job aborted."), False)
+            return
+        if not ready and run.ready:
+            if (
+                not self._foreground
+                or run.filename != self.selected_remote_filename
+                or not self.coord_config["leveling"]["active"]
+                or self.model != "C1"
+                or self.has_4axis
+                or self.lasering
+                or tutorial_blocks_motion()
+            ):
+                self._finish_pcb_review(run)
+                return
+            self._queue_play(run.filename, None, run.job)
+        elif message == "power":
+            if self._pcb_popup and self._pcb_popup.run is run:
+                self._pcb_popup.refresh()
+                if self._foreground and run.auto_pickup() and run.filename == self.selected_remote_filename:
+                    self._pcb_popup.choose(5)
+        elif message == "repair":
+            if self._pcb_popup:
+                self._pcb_popup.refresh()
+            else:
+                self._pcb_popup = PcbRepairPopup(run, self.controller, self.abort_file)
+                self._show_pcb_popup()
+        elif message == "edit":
+            self._send_pcb_edit(run)
+        elif message == "review":
+            if self._pcb_popup:
+                self._pcb_popup.dismiss()
+            self._pcb_popup = PcbMapPopup(
+                run,
+                partial(self._send_pcb_edit, run),
+                partial(self._finish_pcb_review, run, approve=True),
+                partial(self._finish_pcb_review, run, abort=True),
+            )
+            self._show_pcb_popup()
+
+    def _show_pcb_popup(self):
+        # A background machine can finish scanning while another tab is active.
+        if self._foreground and self._pcb_popup and not self._pcb_popup.parent:
+            self._pcb_popup.open()
+
+    def play(self, file_name, start_line, pcb_review=False, adaptive=True):
+        if tutorial_blocks_motion() or self._pcb_run:
+            return
+        if pcb_review:
+            config = self.coord_config["leveling"]
+            if start_line or not config["active"] or self.model != "C1" or self.has_4axis or self.lasering:
+                self.show_message_popup(tr._("PCB review requires a C1 leveling run from the beginning."), False)
+                return
+            run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"], adaptive, self.controller)
+            self._pcb_listener = register_serial_listener(self._pcb_line, session=self)
+            Clock.schedule_once(partial(self._pcb_timeout, run), 5)
+            self.controller.executeCommand(f"M377 Q{run.job} R2")
+            return
+        self._queue_play(file_name, start_line)
+
+    def _queue_play(self, file_name, start_line, pcb_job=None):
         if tutorial_blocks_motion():
             return
         # stop review play first
@@ -4398,17 +4539,17 @@ class MachineSession(RelativeLayout):
         # without feed moves, or inside the path area without margin, Z probe or leveling)
         self.controller.liftToClearance(buffer=True)
         # apply and play
-        self.apply(True)
+        self.apply(True, pcb_job)
         # play file
         CNC.vars["playedseconds"] = 0
         if start_line:
             # Show confirmation dialog for beta resume playback feature
             self.open_resume_playback_confirm_popup(file_name, start_line)
         else:
-            self.controller.playCommand(file_name, has_ocodes=self.file_has_ocodes)
+            self.controller.playCommand(file_name, has_ocodes=self.file_has_ocodes, pcb_job=pcb_job)
 
     # -----------------------------------------------------------------------
-    def apply(self, buffer=False):
+    def apply(self, buffer=False, pcb_job=None):
         if tutorial_blocks_motion():
             return
         app = App.get_running_app()
@@ -4461,6 +4602,8 @@ class MachineSession(RelativeLayout):
                 self.coord_config["leveling"]["yp_offset"],
             ],
             self.upcoming_tool,
+            pcb_job=pcb_job,
+            pcb_adaptive=bool(pcb_job and self._pcb_run and self._pcb_run.adaptive),
         )
 
         # change back to last tool if needed
@@ -5060,7 +5203,7 @@ class MachineSession(RelativeLayout):
                     msg, line = self.controller.log.get_nowait()
                     line = line.rstrip("\n")
                     line = line.rstrip("\r")
-                    dispatch_serial_line(msg, line)
+                    dispatch_serial_line(msg, line, session=self)
 
                     remote_time = re.search("time = [0-9]+", line)
                     if remote_time != None:
@@ -8732,6 +8875,7 @@ class MachineSession(RelativeLayout):
                 # update status
                 self.status_data_view.main_text = self.state
                 if self.state == NOT_CONNECTED:
+                    self._finish_pcb_review(self._pcb_run)
                     self.status_data_view.minr_text = tr._("disconnect")
                     self._sync_connection_buttons()
                     self.status_drop_down.btn_disconnect.disabled = True
@@ -8865,8 +9009,12 @@ class MachineSession(RelativeLayout):
             if self._update_snapshot is not None:
                 self._refresh_firmware_update_state()
 
+            if self._pcb_run and self._pcb_popup and self._pcb_run.active(self.controller):
+                self._show_pcb_popup()
+
             # Alarm and tool dialogs follow the visible tab. The state text updates either way.
             if self.state == "Alarm" or self.state == "Sleep":
+                self._finish_pcb_review(self._pcb_run)
                 if getattr(self, "_foreground", True) and not self.alarm_triggered:
                     self.alarm_triggered = True
                     if self.state == "Alarm":

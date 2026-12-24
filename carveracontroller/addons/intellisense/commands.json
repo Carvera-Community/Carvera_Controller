@@ -373,6 +373,11 @@
       "type": "gcode",
       "description": "Same as G32. Probe a grid and enable bed compensation until reset or M370.",
       "parameters": {
+        "Q": {
+          "required": false,
+          "description": "C1 PCB mode. Use Q1 for a standalone scan or the matching job ID. Omit for single touches.",
+          "default": null
+        },
         "X": {
           "required": false,
           "description": "Grid start X.",
@@ -422,6 +427,11 @@
       "type": "gcode",
       "description": "Same as G31. Probe a grid and enable bed compensation until reset or M370.",
       "parameters": {
+        "Q": {
+          "required": false,
+          "description": "C1 PCB mode. Use Q1 for a standalone scan or the matching job ID. Omit for single touches.",
+          "default": null
+        },
         "X": {
           "required": false,
           "description": "Grid start X.",
@@ -1551,6 +1561,158 @@
       "type": "mcode",
       "description": "Print the current bed-leveling grid to the console.",
       "parameters": {}
+    },
+    "M377": {
+      "type": "mcode",
+      "description": "Check C1 PCB review support. Returns PCB READY and the supplied ID.",
+      "parameters": {
+        "R": {
+          "required": false,
+          "description": "R1 checks point repair. R2 checks missed-touch recovery, timed docking and adaptive scans.",
+          "default": null
+        },
+        "Q": {
+          "required": true,
+          "description": "Job ID from 1 to 999999.",
+          "default": null
+        }
+      }
+    },
+    "M377.1": {
+      "type": "mcode",
+      "description": "Approve the pending C1 PCB grid for the matching job and enable compensation.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "Job ID from 1 to 999999.",
+          "default": null
+        },
+        "R": {
+          "required": false,
+          "description": "Verified edit count. Required for an edited map.",
+          "default": 0
+        }
+      }
+    },
+    "M377.2": {
+      "type": "mcode",
+      "description": "Apply the displayed reference-relative estimate at the held PCB point and validate again.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M377.3": {
+      "type": "mcode",
+      "description": "Recheck the original PCB reference and retry suspect points.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M377.4": {
+      "type": "mcode",
+      "description": "Return wireless T0 to the charging holder while keeping playback held.",
+      "parameters": {
+        "D": {
+          "required": false,
+          "description": "Minimum dock time in seconds (60 or 300). Omit for manual pickup.",
+          "default": null
+        },
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M377.5": {
+      "type": "mcode",
+      "description": "Pick up and calibrate T0 after charging, then retry suspect PCB points.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "PCB job ID.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Zero-based grid index from PCB REPAIR.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "Current repair revision.",
+          "default": null
+        }
+      }
+    },
+    "M377.6": {
+      "type": "mcode",
+      "description": "Edit a held PCB grid without starting milling. Wait for each PCB EDIT response.",
+      "parameters": {
+        "Q": {
+          "required": true,
+          "description": "Pending C1 PCB job ID.",
+          "default": null
+        },
+        "R": {
+          "required": true,
+          "description": "One-based sequence in this edit batch.",
+          "default": null
+        },
+        "L": {
+          "required": true,
+          "description": "Total edits in the batch.",
+          "default": null
+        },
+        "I": {
+          "required": true,
+          "description": "Row-major point index, strictly increasing. Zero is locked.",
+          "default": null
+        },
+        "V": {
+          "required": true,
+          "description": "Signed offset in units of 0.0001 mm, within 0.100 mm of the reading.",
+          "default": null
+        }
+      }
     },
     "M380": {
       "type": "mcode",
@@ -3273,6 +3435,16 @@
       "type": "mcode",
       "description": "Controller automation: Runs one or more of these: margin, Z-probe, and/or auto-level from a path origin.",
       "parameters": {
+        "U": {
+          "required": false,
+          "description": "PCB job recovery mode. U1 enables spread repair, U2 adds missed-touch retry, U3 also enables adaptive sampling.",
+          "default": null
+        },
+        "Q": {
+          "required": false,
+          "description": "C1 PCB job ID matching play -Q. Requires XYABIJH.",
+          "default": null
+        },
         "X": {
           "required": true,
           "description": "Path origin X.",
@@ -3358,6 +3530,11 @@
           "unit": "mm"
         }
       }
+    },
+    "M496": {
+      "type": "mcode",
+      "description": "Go to the configured clearance position. Same as M496.1.",
+      "parameters": {}
     },
     "M496.1": {
       "type": "mcode",
@@ -4507,6 +4684,11 @@
       "type": "shell",
       "description": "Play a G-code file. The machine must be homed.",
       "parameters": {
+        "-Q": {
+          "required": false,
+          "description": "C1 PCB job ID (1 to 999999). Require a fresh validated and approved grid before file motion.",
+          "default": null
+        },
         "file": {
           "required": true,
           "description": "Path to the file.",

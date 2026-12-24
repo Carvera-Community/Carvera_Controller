@@ -1,0 +1,207 @@
+#:import tr carveracontroller.__main__.tr
+#:import Window kivy.core.window.Window
+
+<PcbCaption@Label>:
+    color: app.theme.text_secondary
+    font_size: '14sp'
+    halign: 'left'
+    valign: 'middle'
+    text_size: self.size
+    shorten: True
+    size_hint_y: None
+    height: dp(26)
+
+<PcbAction@Button>:
+    font_size: '15sp'
+    background_normal: ''
+    background_down: ''
+    background_disabled_normal: ''
+    background_color: app.theme.control if self.state == 'normal' else app.theme.row_selected
+    disabled_color: app.theme.text_muted
+    opacity: .5 if self.disabled else 1
+
+<PcbNumber@TextInput>:
+    multiline: False
+    font_size: '17sp'
+    padding: dp(10), max(0, (self.height - self.line_height)/2)
+    background_normal: ''
+    background_active: ''
+    background_color: app.theme.panel_inset
+    foreground_color: app.theme.text
+    disabled_foreground_color: app.theme.text_muted
+    cursor_color: app.theme.accent_text
+
+<PcbMapPopup>:
+    auto_dismiss: False
+    background: ''
+    background_color: app.theme.panel_deep
+    overlay_color: app.theme.overlay_strong
+    size_hint: None, None
+    size: min(dp(1160), Window.width * .96), min(dp(740), Window.height * .94)
+    BoxLayout:
+        orientation: 'vertical'
+        padding: dp(23), dp(16)
+        spacing: dp(10)
+        BoxLayout:
+            size_hint_y: None
+            height: dp(36)
+            PcbCaption:
+                text: tr._('PCB height map')
+                height: dp(36)
+                font_size: '24sp'
+                bold: True
+                color: app.theme.text
+            PcbCaption:
+                height: dp(36)
+                text: root.heading
+                halign: 'right'
+                font_size: '16sp'
+        PcbCaption:
+            text: root.summary
+        BoxLayout:
+            spacing: dp(20)
+            BoxLayout:
+                orientation: 'vertical'
+                spacing: dp(8)
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(36)
+                    PcbCaption:
+                        height: dp(36)
+                        text: tr._('Z offsets  /  mm      ·      Back of board')
+                        color: app.theme.info_text
+                    PcbAction:
+                        id: compare
+                        size_hint_x: None
+                        width: dp(148)
+                        text: tr._('Show edits') if root.comparing else tr._('Show original')
+                        on_release: root.compare()
+                PcbHeatmap:
+                    id: heatmap
+                PcbCaption:
+                    text: tr._('Front at bottom      R  Reference      E  Estimated      ●  Edited')
+                    halign: 'center'
+            ScrollView:
+                size_hint_x: None
+                width: min(dp(330), root.width * .36)
+                do_scroll_x: False
+                bar_width: dp(5)
+                canvas.before:
+                    Color:
+                        rgba: app.theme.surface_raised
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [dp(9)]
+                BoxLayout:
+                    orientation: 'vertical'
+                    size_hint_y: None
+                    height: self.minimum_height
+                    spacing: dp(9)
+                    padding: dp(17)
+                    PcbCaption:
+                        text: tr._('SELECTED POINT')
+                        color: app.theme.info_text
+                        font_size: '13sp'
+                    PcbCaption:
+                        text: root.point
+                        color: app.theme.text
+                        font_size: '19sp'
+                        bold: True
+                    PcbCaption:
+                        text: root.location
+                    PcbCaption:
+                        text: root.reading
+                        color: app.theme.text
+                        font_size: '16sp'
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(42)
+                        spacing: dp(8)
+                        PcbNumber:
+                            id: offset
+                            on_text: root.check_input()
+                            on_text_validate: root.adjust('set')
+                        PcbAction:
+                            id: set_point
+                            text: tr._('Set point')
+                            on_release: root.adjust('set')
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(36)
+                        spacing: dp(8)
+                        PcbCaption:
+                            height: dp(36)
+                            text: root.delta
+                            color: app.theme.warning_text
+                        PcbAction:
+                            id: restore
+                            text: tr._('Restore')
+                            on_release: root.adjust('restore')
+                    PcbCaption:
+                        text: tr._('CAP ALL HIGH POINTS  /  mm')
+                        color: app.theme.info_text
+                        font_size: '13sp'
+                        height: dp(40)
+                        valign: 'bottom'
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(42)
+                        spacing: dp(8)
+                        PcbNumber:
+                            id: limit
+                            text: '0.1000'
+                            on_text: root.check_input()
+                            on_text_validate: root.adjust('cap')
+                        PcbAction:
+                            id: cap
+                            text: tr._('Cap above')
+                            on_release: root.adjust('cap')
+                    PcbCaption:
+                        text: tr._('Limit per point   ±0.1000 mm')
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(38)
+                        spacing: dp(8)
+                        PcbAction:
+                            id: undo
+                            text: tr._('Undo')
+                            on_release: root.adjust('undo')
+                        PcbAction:
+                            id: reset
+                            text: tr._('Reset all')
+                            on_release: root.adjust('reset')
+                    PcbCaption:
+                        text: root.change_summary
+                        color: app.theme.text
+                        height: dp(42)
+        PcbCaption:
+            text: root.notice
+            color: app.theme.warning_text
+            font_size: '15sp'
+            height: dp(39)
+            shorten: False
+        BoxLayout:
+            size_hint_y: None
+            height: dp(48)
+            spacing: dp(14)
+            PcbAction:
+                text: tr._('Abort job')
+                color: app.theme.text_on_fill
+                background_color: app.theme.danger
+                on_release: root.cancel()
+            Widget:
+                size_hint_x: .8
+            PcbAction:
+                id: send
+                text: tr._('Send edits')
+                color: app.theme.text_on_fill
+                background_color: app.theme.success_fill
+                on_release: root.send()
+            PcbAction:
+                id: start_mill
+                text: tr._('Approve & start milling')
+                size_hint_x: 1.35
+                color: app.theme.text_on_fill
+                background_color: app.theme.primary
+                on_release: root.confirm()
