@@ -16,7 +16,7 @@ from tests.integration.conftest import pump_frames
 
 @pytest.fixture
 def job(kivy_app, connected_idle_state, monkeypatch):
-    root = kivy_app.root
+    root = kivy_app.session
     sent = []
     monkeypatch.setattr(root.controller, "stream", object())
     monkeypatch.setattr(root.controller, "thread", object())
@@ -24,8 +24,8 @@ def job(kivy_app, connected_idle_state, monkeypatch):
     monkeypatch.setattr(root.controller, "executeCommand", sent.append)
     # Status polling otherwise injects version queries into the simulated job stream.
     monkeypatch.setattr(root.controller, "queryVersion", lambda *_: None)
-    monkeypatch.setattr(kivy_app, "model", "C1")
-    monkeypatch.setattr(kivy_app, "selected_remote_filename", "/sd/copper.nc")
+    monkeypatch.setattr(root, "model", "C1")
+    monkeypatch.setattr(root, "selected_remote_filename", "/sd/copper.nc")
     monkeypatch.setitem(root.coord_config["leveling"], "active", True)
     monkeypatch.setitem(root.coord_config["leveling"], "x_points", 9)
     monkeypatch.setitem(root.coord_config["leveling"], "y_points", 6)
@@ -51,7 +51,7 @@ def test_default_play(job):
     root.play("/sd/copper.nc", None)
     assert sent[-1].startswith("play /sd/copper.nc")
     assert any("M495" in line and "I9J6" in line for line in sent)
-    assert all("Q" not in line and "M376" not in line for line in sent)
+    assert all("Q" not in line and "M377" not in line for line in sent)
 
 
 def test_missing_firmware_response(job, monkeypatch):
@@ -62,7 +62,7 @@ def test_missing_firmware_response(job, monkeypatch):
     root._pcb_line(0, "PCB READY 0")
     root._pcb_timeout(run, 5)
     root._pcb_line(0, f"PCB READY {run.job} R2")
-    assert sent == [f"M376 Q{run.job} R2"]
+    assert sent == [f"M377 Q{run.job} R2"]
     assert root._pcb_run is None
 
 
@@ -72,16 +72,16 @@ def test_review(job, decision, monkeypatch):
     monkeypatch.setattr(root, "show_message_popup", lambda *_: None)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    assert sent == [f"M376 Q{token} R2"]
-    dispatch_serial_line(0, f"PCB READY {token} R2")
+    assert sent == [f"M377 Q{token} R2"]
+    dispatch_serial_line(0, f"PCB READY {token} R2", session=root)
     pump_frames(2)
     assert any(f"Q{token}" in line and "M495" in line for line in sent)
     assert sent[-1].endswith(f" -Q{token}\n")
     for i in range(53 if decision == "incomplete" else 54):
-        dispatch_serial_line(0, f"PCB POINT {token} {i} {i * 0.001:.4f}")
-    dispatch_serial_line(0, f"PCB REVIEW {token} 9 6 0.001 0.003 2 1")
+        dispatch_serial_line(0, f"PCB POINT {token} {i} {i * 0.001:.4f}", session=root)
+    dispatch_serial_line(0, f"PCB REVIEW {token} 9 6 0.001 0.003 2 1", session=root)
     pump_frames(3)
-    assert not any("M376.1" in line for line in sent)
+    assert not any("M377.1" in line for line in sent)
     if decision == "incomplete":
         assert root._pcb_popup is None
         assert sent[-1] == "abort\n"
@@ -92,15 +92,15 @@ def test_review(job, decision, monkeypatch):
     assert not popup.ids.start_mill.disabled
     if decision == "approve":
         popup.confirm()
-        assert sent[-1] == f"M376.1 Q{token}"
+        assert sent[-1] == f"M377.1 Q{token}"
     elif decision == "cancel":
         popup.cancel()
         assert sent[-1] == "abort\n"
     else:
-        dispatch_serial_line(1, "Halt Happened at Line: 0")
+        dispatch_serial_line(1, "Halt Happened at Line: 0", session=root)
         pump_frames(2)
         popup.confirm()
-        assert not any("M376.1" in line for line in sent)
+        assert not any("M377.1" in line for line in sent)
     assert root._pcb_run is None
 
 
@@ -152,7 +152,7 @@ def start_repair(job, estimate="0.1925"):
     assert len(sent) == 1
     root._pcb_line(0, f"PCB READY {token} R2")
     assert any(f"Q{token}U3" in line and "M495" in line for line in sent)
-    dispatch_serial_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 -0.7050 {estimate}")
+    dispatch_serial_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 -0.7050 {estimate}", session=root)
     pump_frames(3)
     popup = root._pcb_popup
     assert popup.choosing and "66.184" in popup.details
@@ -166,28 +166,28 @@ def test_repair_before_review(job, action):
     token, popup = start_repair(job)
     assert "+0.1925" in popup.details
     popup.choose(action)
-    assert sent[-1] == f"M376.{action} Q{token} I42 R1"
+    assert sent[-1] == f"M377.{action} Q{token} I42 R1"
     assert not popup.choosing
     if action == 2:
         root._pcb_line(0, f"PCB ESTIMATED {token} 42 0.1925")
     elif action == 4:
         popup.choose(5)
-        assert sent[-1].startswith("M376.4")
+        assert sent[-1].startswith("M377.4")
         root._pcb_line(0, f"PCB DOCKED {token} 41 1")
         assert not popup.docked
         root._pcb_line(0, f"PCB DOCKED {token} 42 1")
         assert popup.docked
         assert not popup.ids.pickup.disabled
         popup.choose(5)
-        assert sent[-1] == f"M376.5 Q{token} I42 R1"
+        assert sent[-1] == f"M377.5 Q{token} I42 R1"
     for i in range(54):
         root._pcb_line(0, f"PCB POINT {token} {i} 0.1925")
     root._pcb_line(0, f"PCB REVIEW {token} 9 6 0.012 0.013 1 2")
-    assert not any("M376.1" in line for line in sent)
+    assert not any("M377.1" in line for line in sent)
     root._pcb_popup.select(42)
     assert ("Estimated" in root._pcb_popup.reading) == (action == 2)
     root._pcb_popup.confirm()
-    assert sent[-1] == f"M376.1 Q{token}"
+    assert sent[-1] == f"M377.1 Q{token}"
 
 
 def test_repeated_bad_point_keeps_job_held(job):
@@ -231,7 +231,7 @@ def test_miss_charge_resume(job, monkeypatch, seconds):
     monkeypatch.setattr("carveracontroller.pcb_review.monotonic", lambda: now[0])
     token, popup = start_miss(job)
     popup.ids["charge_minute" if seconds == 60 else "charge_long"].dispatch("on_release")
-    assert sent[-1] == f"M376.4 Q{token} I20 R1 D{seconds}"
+    assert sent[-1] == f"M377.4 Q{token} I20 R1 D{seconds}"
     root._pcb_line(0, f"PCB DOCKED {token} 20 1")
     assert popup.docked and popup.ids.pickup.disabled
     root._pcb_line(0, f"PCB POWER {token} 20 1 {seconds} 3.75 0")
@@ -241,17 +241,17 @@ def test_miss_charge_resume(job, monkeypatch, seconds):
     popup.choose(5)
     root._pcb_line(0, f"PCB POWER {token} 20 0 0 3.95 1")
     root._pcb_line(0, f"PCB POWER {token} 20 1 0 3.60 0")
-    assert sent[-1].startswith("M376.4")
+    assert sent[-1].startswith("M377.4")
     for _ in range(2):
         root._pcb_line(0, f"PCB POWER {token} 20 1 0 3.80 1")
-    assert sent.count(f"M376.5 Q{token} I20 R1") == 1
+    assert sent.count(f"M377.5 Q{token} I20 R1") == 1
     for i in range(25):
         root._pcb_line(0, f"PCB POINT {token} {i} 0.012")
     root._pcb_line(0, f"PCB REVIEW {token} 5 5 0.015 0.016 1 0")
     assert root._pcb_run.reviewing
-    assert not any("M376.1" in cmd for cmd in sent)
+    assert not any("M377.1" in cmd for cmd in sent)
     root._pcb_popup.confirm()
-    assert sent[-1] == f"M376.1 Q{token}"
+    assert sent[-1] == f"M377.1 Q{token}"
 
 
 def test_expired_or_disconnected_charge(job, monkeypatch):
@@ -268,14 +268,14 @@ def test_expired_or_disconnected_charge(job, monkeypatch):
     popup.choose(5)
     root._pcb_line(0, "Disconnected from machine")
     root._pcb_line(0, f"PCB POWER {token} 20 1 0 3.95 1")
-    assert root._pcb_run is None and sent[-1].startswith("M376.4")
+    assert root._pcb_run is None and sent[-1].startswith("M377.4")
 
 
 def test_repeat_miss_manual_retry(job):
     root, sent = job
     token, popup = start_miss(job)
     popup.choose(3)
-    assert sent[-1] == f"M376.3 Q{token} I20 R1"
+    assert sent[-1] == f"M377.3 Q{token} I20 R1"
     root._pcb_line(0, f"PCB MISS {token} 20 2 -346.767 -173.818 20")
     assert popup.choosing
     popup.cancel()
@@ -290,14 +290,17 @@ def receive_wire(root, text):
         if line:
             reader.parseLine(line)
     while not reader.log.empty():
-        dispatch_serial_line(*reader.log.get_nowait())
+        dispatch_serial_line(*reader.log.get_nowait(), session=root)
     pump_frames(4)
 
 
-@pytest.mark.parametrize("reason,seconds", [
-    ("0.1100 0.1100 nan median nan spread nan retry 0 missed trigger", 364),
-    ("0.1200 nan nan median nan spread nan retry 0 unsafe return or probe not released", 322),
-])
+@pytest.mark.parametrize(
+    "reason,seconds",
+    [
+        ("0.1100 0.1100 nan median nan spread nan retry 0 missed trigger", 364),
+        ("0.1200 nan nan median nan spread nan retry 0 unsafe return or probe not released", 322),
+    ],
+)
 def test_rejected_transcript_is_a_real_halt(job, monkeypatch, reason, seconds):
     root, sent = job
     root.coord_config["leveling"].update(x_points=5, y_points=5)
@@ -306,11 +309,14 @@ def test_rejected_transcript_is_a_real_halt(job, monkeypatch, reason, seconds):
     receive_wire(root, f"PCB READY {token} R2\nok\nG32Q{token}R1X0Y0A79.214B49.214I5J5H5.000")
     receive_wire(root, f"PCB grid X-346.767 Y-173.818 raw {reason}")
     assert root._pcb_popup is None and root._pcb_run is not None
-    receive_wire(root, f"""PCB rejected: grid touch failed
+    receive_wire(
+        root,
+        f"""PCB rejected: grid touch failed
 ERROR: PCB scan rejected. Inspect probe and surface.
 Halt Happened at Line: 0,percent: 0, time: {seconds}
 Aborted by halt
-ok""")
+ok""",
+    )
     assert root._pcb_popup is root._pcb_run is None
     assert CNC.vars["alarm_message"] == "PCB scan rejected. Inspect probe and surface."
     monkeypatch.setattr(root, "_request_halt_estop_note", lambda: None)
@@ -321,7 +327,7 @@ ok""")
     try:
         assert "Probe Fail" in root.unlock_popup.lb_title.text
         assert "scan rejected" in root.unlock_popup.lb_content.text
-        assert not any("M376." in command for command in sent)
+        assert not any("M377." in command for command in sent)
     finally:
         CNC.vars["state"] = "Idle"
         root.updateStatus()
@@ -365,17 +371,18 @@ def test_invalidated_miss_cannot_send(job, monkeypatch, mode):
 
 @pytest.mark.skipif(not os.getenv("PCB_REPLAY"), reason="Set PCB_REPLAY to the firmware host replay executable")
 @pytest.mark.parametrize(
-    "case", ["retry", "charge", "abort", "miss-z", "pin", "drift", "valid", "repeat", "reconnect", "rack-z", "edit", "pads"]
+    "case",
+    ["retry", "charge", "abort", "miss-z", "pin", "drift", "valid", "repeat", "reconnect", "rack-z", "edit", "pads"],
 )
 def test_c1_firmware_to_popup(job, monkeypatch, tmp_path, case):
-    """Run the firmware scan with fake steps and feed UI actions back into M376."""
+    """Run the firmware scan with fake steps and feed UI actions back into M377."""
     root, sent = job
     now = [100.0]
     monkeypatch.setattr("carveracontroller.pcb_review.monotonic", lambda: now[0])
     monkeypatch.setattr("carveracontroller.pcb_review.secrets.randbelow", lambda n: 553951)
     root.coord_config["leveling"].update(x_points=5, y_points=5)
     root.play("/sd/copper.nc", None, True)
-    assert sent == ["M376 Q653951 R2"]
+    assert sent == ["M377 Q653951 R2"]
     commands = []
 
     def exchange(command=None):
@@ -386,7 +393,11 @@ def test_c1_firmware_to_popup(job, monkeypatch, tmp_path, case):
         scenario = "miss" if case in ("retry", "charge", "abort", "reconnect") else case
         result = subprocess.run(
             [os.environ["PCB_REPLAY"], "valid" if case == "edit" else scenario],
-            input="\n".join(commands), text=True, capture_output=True, timeout=5, check=True,
+            input="\n".join(commands),
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=True,
         )
         batches = result.stdout.split("@command\n")
         assert len(batches) == len(commands) + 1
@@ -421,11 +432,11 @@ def test_c1_firmware_to_popup(job, monkeypatch, tmp_path, case):
         popup.ids.send.dispatch("on_release")
         for seq, index in enumerate((6, 7, 11, 12, 13, 16, 17, 19), 1):
             assert popup.ids.start_mill.disabled
-            wire = exchange(f"M376.6 Q653951 R{seq} L8 I{index} V1000")
+            wire = exchange(f"M377.6 Q653951 R{seq} L8 I{index} V1000")
             assert f"PCB EDIT 653951 {seq} 8 {index} 0.1000" in wire
-        assert popup.grid.can_approve and not any(cmd.startswith("M376.1") for cmd in sent)
+        assert popup.grid.can_approve and not any(cmd.startswith("M377.1") for cmd in sent)
         popup.ids.start_mill.dispatch("on_release")
-        assert "PCB APPROVED" in exchange("M376.1 Q653951 R8")
+        assert "PCB APPROVED" in exchange("M377.1 Q653951 R8")
         return
     if case not in ("valid", "edit"):
         assert wire.index("0.1100 0.1100 nan") < wire.index("PCB MISS 653951 20 1") < wire.index("M400")
@@ -440,15 +451,15 @@ def test_c1_firmware_to_popup(job, monkeypatch, tmp_path, case):
             return
         if case in ("charge", "rack-z"):
             popup.ids.charge_minute.dispatch("on_release")
-            dock = exchange("M376.4 Q653951 I20 R1 D60")
+            dock = exchange("M377.4 Q653951 I20 R1 D60")
             if case == "rack-z":
                 assert "Aborted by halt" in dock and "PCB DOCKED" not in dock
-                assert root._pcb_run is None and not any("M376.5" in cmd for cmd in sent)
+                assert root._pcb_run is None and not any("M377.5" in cmd for cmd in sent)
                 return
-            wire = exchange("M376.5 Q653951 I20 R1")
+            wire = exchange("M377.5 Q653951 I20 R1")
         else:
             popup.ids.retry_point.dispatch("on_release")
-            wire = exchange("M376.3 Q653951 I20 R1")
+            wire = exchange("M377.3 Q653951 I20 R1")
         if case == "drift":
             assert "PCB verify" in wire and "PCB grid" not in wire
             assert root._pcb_run is None and "PCB REVIEW" not in wire
@@ -462,7 +473,7 @@ def test_c1_firmware_to_popup(job, monkeypatch, tmp_path, case):
         assert "0.1200 0.1200 0.1200" in wire and "PCB MISS" not in wire
     assert wire.index("PCB end") < wire.index("PCB POINT") < wire.index("PCB REVIEW")
     assert root._pcb_run.reviewing and len(root._pcb_run.points) == 25
-    assert not any("M376.1" in command for command in sent)
+    assert not any("M377.1" in command for command in sent)
     assert root._pcb_run.points[1] == 0.055 and root._pcb_run.points[15] == 0.100
     if case == "edit":
         popup = root._pcb_popup
@@ -476,31 +487,51 @@ def test_c1_firmware_to_popup(job, monkeypatch, tmp_path, case):
         popup.confirm()
         assert sent[-1].startswith("play ")
         popup.ids.send.dispatch("on_release")
-        assert "PCB EDIT 653951 1 2 1 0.0450" in exchange("M376.6 Q653951 R1 L2 I1 V450")
+        assert "PCB EDIT 653951 1 2 1 0.0450" in exchange("M377.6 Q653951 R1 L2 I1 V450")
         popup.confirm()
-        assert "PCB EDIT 653951 2 2 15 0.0900" in exchange("M376.6 Q653951 R2 L2 I15 V900")
+        assert "PCB EDIT 653951 2 2 15 0.0900" in exchange("M377.6 Q653951 R2 L2 I15 V900")
         assert popup.ids.cap.disabled and popup.ids.send.disabled
-        assert not any(cmd.startswith("M376.1") for cmd in sent)
+        assert not any(cmd.startswith("M377.1") for cmd in sent)
         popup.ids.start_mill.dispatch("on_release")
-        assert "PCB APPROVED" in exchange("M376.1 Q653951 R2")
+        assert "PCB APPROVED" in exchange("M377.1 Q653951 R2")
         return
     if case == "reconnect":
         # A reader replacement can precede the UI status update on the same USB transport.
         monkeypatch.setattr(root.controller, "thread", object())
         root._pcb_popup.confirm()
-        assert root._pcb_run is None and not any("M376.1" in command for command in sent)
+        assert root._pcb_run is None and not any("M377.1" in command for command in sent)
         return
     root._pcb_popup.confirm()
-    assert "PCB APPROVED" in exchange("M376.1 Q653951")
+    assert "PCB APPROVED" in exchange("M377.1 Q653951")
 
 
 def pad_review(root):
     points = [
-        0, 70, 100, 95, 5,
-        55, 145, 135, 95, 50,
-        70, 160, 190, 155, 70,
-        75, 130, 110, 75, 120,
-        75, 80, 90, 65, 75,
+        0,
+        70,
+        100,
+        95,
+        5,
+        55,
+        145,
+        135,
+        95,
+        50,
+        70,
+        160,
+        190,
+        155,
+        70,
+        75,
+        130,
+        110,
+        75,
+        120,
+        75,
+        80,
+        90,
+        65,
+        75,
     ]
     root.coord_config["leveling"].update(x_points=5, y_points=5)
     root.play("/sd/copper.nc", None, True)
@@ -589,5 +620,25 @@ def test_edit_interrupted(job, tmp_path, monkeypatch, reason):
         popup.cancel()
     root._pcb_line(0, ack)
     popup.confirm()
-    assert root._pcb_run is None and not any(cmd.startswith("M376.1") for cmd in sent)
+    assert root._pcb_run is None and not any(cmd.startswith("M377.1") for cmd in sent)
     assert (sent[-1] == "abort\n") == (reason != "reconnect")
+
+
+def test_review_bound_to_machine_session(job, monkeypatch):
+    root, sent = job
+    root.play("/sd/copper.nc", None, True)
+    token = root._pcb_run.job
+    dispatch_serial_line(0, f"PCB READY {token} R2", session=object())
+    dispatch_serial_line(1, "ERROR: another machine", session=object())
+    pump_frames(2)
+    assert root._pcb_run and not root._pcb_run.ready and len(sent) == 1
+    root._pcb_line(0, f"PCB READY {token} R2")
+    monkeypatch.setattr(root, "_foreground", False)
+    root._pcb_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 -0.7050 0.1925")
+    assert root._pcb_popup and root._pcb_popup.parent is None
+    root._foreground = True
+    root._show_pcb_popup()
+    pump_frames(2)
+    assert root._pcb_popup.parent is not None
+    root._pcb_popup.cancel()
+    assert sent[-1] == "abort\n"

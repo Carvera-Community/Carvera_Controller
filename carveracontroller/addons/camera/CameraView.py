@@ -1,14 +1,15 @@
 """Camera frame display with host-side brightness, contrast and gamma."""
 
 import logging
-from io import BytesIO
 
 from kivy.animation import Animation
-from kivy.core.image import Image as CoreImage
 from kivy.graphics import Color, Line, PopMatrix, PushMatrix, Rectangle, RenderContext, Rotate
+from kivy.graphics.texture import Texture
 from kivy.metrics import dp
 from kivy.properties import BooleanProperty, NumericProperty, ObjectProperty
 from kivy.uix.widget import Widget
+
+from carveracontroller.ui.theme import get_theme
 
 ADJUST_MIN = 0.2
 ADJUST_MAX = 3.0
@@ -47,11 +48,11 @@ class CameraReconnectSpinner(Widget):
             self._dim = Color(0, 0, 0, 0)
             self._shade = Rectangle(pos=self.pos, size=self.size)
         with self.canvas:
-            self._track_color = Color(1, 1, 1, 0)
+            self._track_color = Color(*get_theme().text[:3], 0)
             self._track = Line(width=_SPINNER_WIDTH)
             PushMatrix()
             self._rotate = Rotate(angle=0, origin=self.center)
-            self._arc_color = Color(1, 1, 1, 0)
+            self._arc_color = Color(*get_theme().text[:3], 0)
             self._arc = Line(width=_SPINNER_WIDTH, cap="round")
             PopMatrix()
         self._animation = None
@@ -74,7 +75,8 @@ class CameraReconnectSpinner(Widget):
 
     def _redraw(self, *_args):
         shown = bool(self.active)
-        self._dim.a = 0.45 if shown else 0
+        dim = get_theme().overlay
+        self._dim.rgba = [dim[0], dim[1], dim[2], 0.45 if shown else 0.0]
         self._shade.pos = self.pos
         self._shade.size = self.size
         self._track_color.a = 0.35 if shown else 0
@@ -114,16 +116,20 @@ class CameraView(Widget):
             gamma=self._update_uniforms,
         )
 
-    def show_frame(self, jpeg):
-        """Decode one JPEG frame, dropping partial or garbled ones."""
-        try:
-            texture = CoreImage(BytesIO(jpeg), ext="jpg").texture
-        except Exception as exc:
-            logger.warning("Camera frame decode failed: %s", exc)
-            return
-        texture.mag_filter = "linear"
-        texture.min_filter = "linear"
-        self.texture = texture
+    def show_frame(self, frame):
+        """Upload one decoded RGB frame, reusing the texture while the size holds."""
+        width, height, pixels = frame
+        texture = self.texture
+        if texture is None or tuple(texture.size) != (width, height):
+            texture = Texture.create(size=(width, height), colorfmt="rgb")
+            texture.mag_filter = "linear"
+            texture.min_filter = "linear"
+            # Match CoreImage: image rows are top-down, Kivy samples bottom-up.
+            texture.flip_vertical()
+            self.texture = texture
+        texture.blit_buffer(pixels, colorfmt="rgb", bufferfmt="ubyte")
+        self.canvas.ask_update()
+        self._layout_frame()
 
     def _update_uniforms(self, *args):
         self.canvas["brightness"] = float(self.brightness)

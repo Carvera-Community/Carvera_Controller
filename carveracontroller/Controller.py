@@ -20,6 +20,7 @@ from functools import partial
 
 from . import Utils
 from .CNC import CMDPAT, CNC, LASER_TOOL_NUMBER, PARENPAT, SEMIPAT, ZPROBE_TOOL_NUMBER
+from .cnc_session import bind_cnc_vars
 from .protocols import MessageKind, ProtocolSession
 from .ui.tutorial.session import blocks_machine_io, demo_is_active
 from .USBBulkStream import USBBulkStream, is_usb_bulk_address
@@ -149,6 +150,8 @@ class Controller:
         self.sendCANCEL = False
 
         self.thread = None
+        # One event per connection. The class-level Event would stop every session.
+        self.stop = threading.Event()
 
         self.posUpdate = False  # Update position
         self.diagnoseUpdate = False
@@ -347,30 +350,33 @@ class Controller:
             return
         if auto_level_offsets is None:
             auto_level_offsets = [0, 0, 0, 0]
-        if abs(CNC.vars["xmin"]) > CNC.vars["worksize_x"] or abs(CNC.vars["ymin"]) > CNC.vars["worksize_y"]:
+        if (
+            abs(self._vars()["xmin"]) > self._vars()["worksize_x"]
+            or abs(self._vars()["ymin"]) > self._vars()["worksize_y"]
+        ):
             return
-        cmd = "M495 X%gY%g" % (CNC.vars["xmin"], CNC.vars["ymin"])
+        cmd = "M495 X%gY%g" % (self._vars()["xmin"], self._vars()["ymin"])
         if margin:
-            cmd = cmd + "C%gD%g" % (CNC.vars["xmax"], CNC.vars["ymax"])
+            cmd = cmd + "C%gD%g" % (self._vars()["xmax"], self._vars()["ymax"])
             if buffer:
                 cmd = "buffer " + cmd
             self.executeCommand(
                 cmd
             )  # run margin command. Has to be two seperate commands to offset the start of the autolevel process
         cmd = "M495 X%gY%g" % (
-            CNC.vars["xmin"] + auto_level_offsets[0],
-            CNC.vars["ymin"] + auto_level_offsets[2],
+            self._vars()["xmin"] + auto_level_offsets[0],
+            self._vars()["ymin"] + auto_level_offsets[2],
         )  # reinitialize command with any autolevel offsets
         if zprobe:
             if zprobe_abs:
-                cmd = "M495 X%gY%g" % (CNC.vars["xmin"], CNC.vars["ymin"])  # reset command for 4th axis
+                cmd = "M495 X%gY%g" % (self._vars()["xmin"], self._vars()["ymin"])  # reset command for 4th axis
                 cmd = cmd + "O0"
             else:
                 cmd = cmd + "O%gF%g" % (z_probe_offset_x, z_probe_offset_y)
         if leveling:
             cmd = cmd + "A%gB%gI%dJ%dH%d" % (
-                CNC.vars["xmax"] - (CNC.vars["xmin"] + auto_level_offsets[1] + auto_level_offsets[0]),
-                CNC.vars["ymax"] - (CNC.vars["ymin"] + auto_level_offsets[3] + auto_level_offsets[2]),
+                self._vars()["xmax"] - (self._vars()["xmin"] + auto_level_offsets[1] + auto_level_offsets[0]),
+                self._vars()["ymax"] - (self._vars()["ymin"] + auto_level_offsets[3] + auto_level_offsets[2]),
                 i,
                 j,
                 h,
@@ -432,7 +438,7 @@ class Controller:
 
     def liftToClearance(self, buffer=False):
         # only Z to coordinate.clearance_z (machine coordinates); XY stays where it is
-        cmd = "G90 G53 G0 Z%g\n" % CNC.vars["clearance_z"]
+        cmd = "G90 G53 G0 Z%g\n" % self._vars()["clearance_z"]
         if buffer:
             cmd = "buffer " + cmd
         self.executeCommand(cmd)
@@ -462,8 +468,11 @@ class Controller:
         self.executeCommand(cmd)
 
     def gotoPathOrigin(self, buffer=False):
-        if abs(CNC.vars["xmin"]) <= CNC.vars["worksize_x"] and abs(CNC.vars["ymin"]) <= CNC.vars["worksize_y"]:
-            cmd = "M496.5 X%gY%g\n" % (CNC.vars["xmin"], CNC.vars["ymin"])
+        if (
+            abs(self._vars()["xmin"]) <= self._vars()["worksize_x"]
+            and abs(self._vars()["ymin"]) <= self._vars()["worksize_y"]
+        ):
+            cmd = "M496.5 X%gY%g\n" % (self._vars()["xmin"], self._vars()["ymin"])
             if buffer:
                 cmd = "buffer " + cmd
             self.executeCommand(cmd)
@@ -487,17 +496,40 @@ class Controller:
         self.executeCommand("reset\n")
 
     def change(self):
-        app = App.get_running_app()
-        if app.has_atc:
+        machine = self._machine()
+        if machine is not None and machine.has_atc:
             self.executeCommand("M490.4\n")
         else:
             self.executeCommand("M490.2\n")
 
-    def setFeedScale(self, scale):
+    def _instant_feed_override(self, machine) -> bool:
+        if machine is not None and hasattr(machine, "instantFSoverride"):
+            return bool(machine.instantFSoverride)
         app = App.get_running_app()
+        root = getattr(app, "root", None) if app is not None else None
+        return bool(getattr(root, "instantFSoverride", False))
+
+    def _machine(self):
+        """Connection this controller serves, or the one on screen."""
+        session = getattr(self, "session", None)
+        if isinstance(getattr(session, "_cnc_vars", None), dict):
+            return session
+        app = App.get_running_app()
+        if app is None:
+            return None
+        visible = getattr(app, "session", None)
+        if isinstance(getattr(visible, "_cnc_vars", None), dict):
+            return visible
+        return None
+
+    def setFeedScale(self, scale):
+        machine = self._machine()
         if (
-            app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v("2.1.0")
-        ) and app.root.instantFSoverride:
+            machine is not None
+            and machine.is_community_firmware
+            and machine.fw_version_digitized >= Utils.digitize_v("2.1.0")
+            and self._instant_feed_override(machine)
+        ):
             self.executeCommand("$F S%d\n" % (scale))
             return
         self.executeCommand("M220 S%d\n" % (scale))
@@ -506,10 +538,13 @@ class Controller:
         self.executeCommand("M325 S%d\n" % (scale))
 
     def setSpindleScale(self, scale):
-        app = App.get_running_app()
+        machine = self._machine()
         if (
-            app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v("2.1.0")
-        ) and app.root.instantFSoverride:
+            machine is not None
+            and machine.is_community_firmware
+            and machine.fw_version_digitized >= Utils.digitize_v("2.1.0")
+            and self._instant_feed_override(machine)
+        ):
             self.executeCommand("$O S%d\n" % (scale))
             return
         self.executeCommand("M223 S%d\n" % (scale))
@@ -613,21 +648,21 @@ class Controller:
             self.executeCommand("M332.3\n")
 
     def setAutoBlowMode(self, mode):
-        CNC.vars["autoblowmode"] = 1 if mode else 0
+        self._vars()["autoblowmode"] = 1 if mode else 0
         if mode:
             self.executeCommand("M331.1\n")
         else:
             self.executeCommand("M332.1\n")
 
     def setAutoBedCleanMode(self, mode):
-        CNC.vars["autobedcleanmode"] = 1 if mode else 0
+        self._vars()["autobedcleanmode"] = 1 if mode else 0
         if mode:
             self.executeCommand("M331.2\n")
         else:
             self.executeCommand("M332.2\n")
 
     def setIonizerMode(self, mode):
-        CNC.vars["ionizermode"] = 1 if mode else 0
+        self._vars()["ionizermode"] = 1 if mode else 0
         if mode:
             self.executeCommand("M331.4\n")
         else:
@@ -635,7 +670,7 @@ class Controller:
 
     def setTimelapseRecord(self, mode):
         """Enable or disable auto timelapse recording on the Z1. Capture starts once the machine is running."""
-        CNC.vars["tl_requested"] = 1 if mode else 0
+        self._vars()["tl_requested"] = 1 if mode else 0
         if mode:
             self.executeCommand("M951\n")
         else:
@@ -672,6 +707,11 @@ class Controller:
         if repeat_count != 1:
             parts.append("R%d" % repeat_count)
         self.executeCommand(" ".join(parts) + "\n")
+
+    def executeCommands(self, commands):
+        """Send each command as its own line."""
+        for command in commands:
+            self.executeCommand("%s\n" % command)
 
     def clampToolCommand(self):
         self.executeCommand("M490.1\n")
@@ -831,11 +871,12 @@ class Controller:
             return (None, None, None, None)
 
         try:
-            app = App.get_running_app()
-            if not app or not hasattr(app.root, "gcode_viewer") or not app.root.gcode_viewer:
+            machine = self._machine()
+            viewer = getattr(machine, "gcode_viewer", None) if machine is not None else None
+            if viewer is None:
                 return (None, None, None, None)
 
-            gcode_viewer = app.root.gcode_viewer
+            gcode_viewer = viewer
 
             # Check if gcode_viewer has the necessary data
             if not hasattr(gcode_viewer, "raw_linenumbers") or not gcode_viewer.raw_linenumbers:
@@ -1179,7 +1220,7 @@ class Controller:
         position = self._get_line_position_from_gcode_viewer(prev_line) if prev_line else (None, None, None, None)
         x, y, z, a = position
 
-        app = App.get_running_app() if App is not None else None
+        machine = self._machine()
 
         # Find additional commands to insert after "goto"
         # Note the use of buffer is to avoid the firmware bug https://github.com/Carvera-Community/Carvera_Community_Firmware/issues/211
@@ -1308,7 +1349,7 @@ class Controller:
             additional_commands.append(f"buffer {g0_xy}")
 
         # Only move A when CNC parser marked the loaded program as 4-axis
-        if a is not None and app is not None and app.has_4axis:
+        if a is not None and machine is not None and machine.has_4axis:
             a_machine = a * -1  # need to flip positive to negative due to a "right hand rule" rotation in gcode viewer
             additional_commands.append(f"buffer G0 A{a_machine:.3f}")
         # Set the G1 feed modal
@@ -1327,8 +1368,8 @@ class Controller:
         # the bug is that it goes to the end of the line specified instead of start.
         start_line_comment = ""
 
-        if app is not None and not (
-            app.is_community_firmware and app.fw_version_digitized >= Utils.digitize_v("2.1.0")
+        if machine is not None and not (
+            machine.is_community_firmware and machine.fw_version_digitized >= Utils.digitize_v("2.1.0")
         ):
             start_line = int(start_line) - 1
             start_line_comment = ";using number-1 as goto is bugged and off by one in this fw version"
@@ -1362,7 +1403,7 @@ class Controller:
 
     def _wait_for_pause_and_continue_cmd_list_execution(self, remaining_commands, dt=None):
         """Wait for machine to be paused, then execute remaining commands"""
-        if CNC.vars.get("state") == "Pause":
+        if self._vars().get("state") == "Pause":
             for cmd in remaining_commands:
                 self.executeCommand(self.escape(cmd))
         else:
@@ -1370,6 +1411,8 @@ class Controller:
             Clock.schedule_once(partial(self._wait_for_pause_and_continue_cmd_list_execution, remaining_commands), 0.1)
 
     def abortCommand(self):
+        # Lets the UI tell a user-aborted playback apart from one that completed
+        self._vars()["abort_requested"] = True
         self.executeCommand("abort\n")
 
     def feedholdCommand(self):
@@ -1413,154 +1456,168 @@ class Controller:
         l = ln.split("|")
 
         # strip off status
-        CNC.vars["state"] = l[0]
+        self._vars()["state"] = l[0]
 
         # strip of rest into a dict of name: [values,...,]
         d = {a: [float(y) for y in b.split(",")] for a, b in [x.split(":") for x in l[1:]]}
         if "R" in d:
-            CNC.vars["rotation_angle"] = float(d["R"][0])
-            CNC.can_rotate_wcs = True
+            self._vars()["rotation_angle"] = float(d["R"][0])
+            self._vars()["can_rotate_wcs"] = True
         else:
-            CNC.vars["rotation_angle"] = 0.0
+            self._vars()["rotation_angle"] = 0.0
         if "G" in d:
-            CNC.vars["active_coord_system"] = int(d["G"][0])
+            self._vars()["active_coord_system"] = int(d["G"][0])
         if "C" in d:
-            CNC.vars["MachineModel"] = int(d["C"][0])
-            CNC.vars["FuncSetting"] = int(d["C"][1])
-            CNC.vars["inch_mode"] = int(d["C"][2])
-            CNC.vars["absolute_mode"] = int(d["C"][3])
-        if CNC.vars["inch_mode"] != 999:
-            if CNC.vars["inch_mode"] == 1:
+            self._vars()["MachineModel"] = int(d["C"][0])
+            self._vars()["FuncSetting"] = int(d["C"][1])
+            self._vars()["inch_mode"] = int(d["C"][2])
+            self._vars()["absolute_mode"] = int(d["C"][3])
+        if self._vars()["inch_mode"] != 999:
+            if self._vars()["inch_mode"] == 1:
                 CNC.UnitScale = 25.4
             else:
                 CNC.UnitScale = 1
         else:
             CNC.UnitScale = 1
-        CNC.vars["mx"] = float(d["MPos"][0])
-        CNC.vars["my"] = float(d["MPos"][1])
-        CNC.vars["mz"] = float(d["MPos"][2])
+        self._vars()["mx"] = float(d["MPos"][0])
+        self._vars()["my"] = float(d["MPos"][1])
+        self._vars()["mz"] = float(d["MPos"][2])
         if len(d["MPos"]) > 3:
-            CNC.vars["ma"] = float(d["MPos"][3])
+            self._vars()["ma"] = float(d["MPos"][3])
         else:
-            CNC.vars["ma"] = 0.0
-        CNC.vars["wx"] = float(d["WPos"][0])
-        CNC.vars["wy"] = float(d["WPos"][1])
-        CNC.vars["wz"] = float(d["WPos"][2])
+            self._vars()["ma"] = 0.0
+        self._vars()["wx"] = float(d["WPos"][0])
+        self._vars()["wy"] = float(d["WPos"][1])
+        self._vars()["wz"] = float(d["WPos"][2])
         if len(d["WPos"]) > 3:
-            CNC.vars["wa"] = float(d["WPos"][3])
+            self._vars()["wa"] = float(d["WPos"][3])
         else:
-            CNC.vars["wa"] = 0.0
-        CNC.vars["wcox"] = round(
-            CNC.vars["mx"]
+            self._vars()["wa"] = 0.0
+        self._vars()["wcox"] = round(
+            self._vars()["mx"]
             - (
-                math.cos(CNC.vars["rotation_angle"] * math.pi / 180) * CNC.vars["wx"]
-                - math.sin(CNC.vars["rotation_angle"] * math.pi / 180) * CNC.vars["wy"]
+                math.cos(self._vars()["rotation_angle"] * math.pi / 180) * self._vars()["wx"]
+                - math.sin(self._vars()["rotation_angle"] * math.pi / 180) * self._vars()["wy"]
             ),
             3,
         )
-        CNC.vars["wcoy"] = round(
-            CNC.vars["my"]
+        self._vars()["wcoy"] = round(
+            self._vars()["my"]
             - (
-                math.sin(CNC.vars["rotation_angle"] * math.pi / 180) * CNC.vars["wx"]
-                + math.cos(CNC.vars["rotation_angle"] * math.pi / 180) * CNC.vars["wy"]
+                math.sin(self._vars()["rotation_angle"] * math.pi / 180) * self._vars()["wx"]
+                + math.cos(self._vars()["rotation_angle"] * math.pi / 180) * self._vars()["wy"]
             ),
             3,
         )
-        CNC.vars["wcoz"] = round(CNC.vars["mz"] - CNC.vars["wz"], 3)
-        CNC.vars["wcoa"] = round(CNC.vars["ma"] - CNC.vars["wa"], 3)
+        self._vars()["wcoz"] = round(self._vars()["mz"] - self._vars()["wz"], 3)
+        self._vars()["wcoa"] = round(self._vars()["ma"] - self._vars()["wa"], 3)
         if "F" in d:
-            CNC.vars["curfeed"] = float(d["F"][0])
-            CNC.vars["tarfeed"] = float(d["F"][1])
-            CNC.vars["OvFeed"] = int(d["F"][2])
+            self._vars()["curfeed"] = float(d["F"][0])
+            self._vars()["tarfeed"] = float(d["F"][1])
+            self._vars()["OvFeed"] = int(d["F"][2])
             if len(d["F"]) > 3:  # Analog type spindle reports temp via F status for some reason in FW <= 2.1.0
-                CNC.vars["spindletemp"] = float(d["F"][3])
+                self._vars()["spindletemp"] = float(d["F"][3])
         if "S" in d:
-            CNC.vars["curspindle"] = float(d["S"][0])
-            CNC.vars["tarspindle"] = float(d["S"][1])
-            CNC.vars["OvSpindle"] = float(d["S"][2])
+            self._vars()["curspindle"] = float(d["S"][0])
+            self._vars()["tarspindle"] = float(d["S"][1])
+            self._vars()["OvSpindle"] = float(d["S"][2])
             s_fields = d["S"]
             if len(s_fields) > 3:
-                CNC.vars["vacuummode"] = int(s_fields[3])
+                self._vars()["vacuummode"] = int(s_fields[3])
             if len(s_fields) >= 9 or len(s_fields) == 5:
-                CNC.vars["spindletemp"] = float(s_fields[4])
+                self._vars()["spindletemp"] = float(s_fields[4])
             # 10-value reports put Auto Ext. Out in field 8 and the ionizer (or a
             # fixed 0) in field 9. Shorter reports keep Auto Ext. Out last.
             if len(s_fields) >= 10:
-                CNC.vars["extoutmode"] = int(s_fields[8])
+                self._vars()["extoutmode"] = int(s_fields[8])
             elif len(s_fields) >= 8:
-                CNC.vars["extoutmode"] = int(s_fields[-1])
+                self._vars()["extoutmode"] = int(s_fields[-1])
         if "T" in d:
-            CNC.vars["tool"] = int(d["T"][0])
-            CNC.vars["tlo"] = float(d["T"][1])
+            self._vars()["tool"] = int(d["T"][0])
+            self._vars()["tlo"] = float(d["T"][1])
             if len(d["T"]) > 2:
-                CNC.vars["target_tool"] = int(d["T"][2])
+                self._vars()["target_tool"] = int(d["T"][2])
             else:
-                CNC.vars["target_tool"] = -1
+                self._vars()["target_tool"] = -1
             if len(d["T"]) > 3:
-                CNC.vars["target_collet_type"] = int(d["T"][3])
+                self._vars()["target_collet_size"] = float(d["T"][3])
             else:
-                CNC.vars["target_collet_type"] = 0
+                self._vars()["target_collet_size"] = 0
         else:
-            CNC.vars["tool"] = -1
-            CNC.vars["tlo"] = 0.0
-            CNC.vars["target_tool"] = -1
-            CNC.vars["target_collet_type"] = 0
+            self._vars()["tool"] = -1
+            self._vars()["tlo"] = 0.0
+            self._vars()["target_tool"] = -1
+            self._vars()["target_collet_size"] = 0
         if "W" in d:
-            CNC.vars["wpvoltage"] = float(d["W"][0])
+            self._vars()["wpvoltage"] = float(d["W"][0])
         if "L" in d:
-            CNC.vars["lasermode"] = int(d["L"][0])
-            CNC.vars["laserstate"] = int(d["L"][1])
-            CNC.vars["lasertesting"] = int(d["L"][2])
-            CNC.vars["laserpower"] = float(d["L"][3])
-            CNC.vars["laserscale"] = float(d["L"][4])
+            self._vars()["lasermode"] = int(d["L"][0])
+            self._vars()["laserstate"] = int(d["L"][1])
+            self._vars()["lasertesting"] = int(d["L"][2])
+            self._vars()["laserpower"] = float(d["L"][3])
+            self._vars()["laserscale"] = float(d["L"][4])
         if "P" in d:
-            CNC.vars["playedlines"] = int(d["P"][0])
-            CNC.vars["playedpercent"] = int(d["P"][1])
-            CNC.vars["playedseconds"] = int(d["P"][2])
+            self._vars()["playedlines"] = int(d["P"][0])
+            self._vars()["playedpercent"] = int(d["P"][1])
+            self._vars()["playedseconds"] = int(d["P"][2])
             if len(d["P"]) >= 4:
-                CNC.vars["is_playing"] = int(d["P"][3])
+                self._vars()["is_playing"] = int(d["P"][3])
         else:
             # not playing file
-            CNC.vars["playedlines"] = -1
-            CNC.vars["is_playing"] = 0
+            self._vars()["playedlines"] = -1
+            self._vars()["is_playing"] = 0
 
         if "A" in d:
-            CNC.vars["atc_state"] = int(d["A"][0])
+            self._vars()["atc_state"] = int(d["A"][0])
         else:
-            CNC.vars["atc_state"] = 0
+            self._vars()["atc_state"] = 0
 
         if "O" in d:
-            CNC.vars["max_delta"] = float(d["O"][0])
+            self._vars()["max_delta"] = float(d["O"][0])
         else:
-            CNC.vars["max_delta"] = 0.0
+            self._vars()["max_delta"] = 0.0
+
+        # |CC:mode,radius,nominal_diameter,wear
+        # mode is 0 (off), 41 (G41 left), or 42 (G42 right). Absent on older firmware.
+        if "CC" in d:
+            cc_fields = d["CC"]
+            self._vars()["cutter_comp_mode"] = int(cc_fields[0]) if len(cc_fields) > 0 else 0
+            self._vars()["cutter_comp_radius"] = float(cc_fields[1]) if len(cc_fields) > 1 else 0.0
+            self._vars()["tool_diameter"] = float(cc_fields[2]) if len(cc_fields) > 2 else 0.0
+            self._vars()["tool_diameter_wear"] = float(cc_fields[3]) if len(cc_fields) > 3 else 0.0
+        else:
+            self._vars()["cutter_comp_mode"] = 0
+            self._vars()["cutter_comp_radius"] = 0.0
+            self._vars()["tool_diameter"] = 0.0
+            self._vars()["tool_diameter_wear"] = 0.0
 
         if "H" in d:
-            CNC.vars["halt_reason"] = int(d["H"][0])
+            self._vars()["halt_reason"] = int(d["H"][0])
 
         # Z1 status suffix: |E:transfer,record-requested,recording,sd-used,sd-total|OTA:phase,progress
         e_fields = d.get("E")
         if e_fields is not None and len(e_fields) >= 5:
-            CNC.vars["tl_status"] = 1
-            CNC.vars["tl_transfer"] = int(e_fields[0])
-            CNC.vars["tl_requested"] = int(e_fields[1])
-            CNC.vars["tl_recording"] = int(e_fields[2])
-            CNC.vars["tl_sd_used"] = int(e_fields[3])
-            CNC.vars["tl_sd_total"] = int(e_fields[4])
+            self._vars()["tl_status"] = 1
+            self._vars()["tl_transfer"] = int(e_fields[0])
+            self._vars()["tl_requested"] = int(e_fields[1])
+            self._vars()["tl_recording"] = int(e_fields[2])
+            self._vars()["tl_sd_used"] = int(e_fields[3])
+            self._vars()["tl_sd_total"] = int(e_fields[4])
         else:
-            CNC.vars["tl_status"] = 0
-            CNC.vars["tl_transfer"] = 0
-            CNC.vars["tl_requested"] = 0
-            CNC.vars["tl_recording"] = 0
-            CNC.vars["tl_sd_used"] = 0
-            CNC.vars["tl_sd_total"] = 0
+            self._vars()["tl_status"] = 0
+            self._vars()["tl_transfer"] = 0
+            self._vars()["tl_requested"] = 0
+            self._vars()["tl_recording"] = 0
+            self._vars()["tl_sd_used"] = 0
+            self._vars()["tl_sd_total"] = 0
 
         ota_fields = d.get("OTA")
         if ota_fields is not None and len(ota_fields) >= 2:
-            CNC.vars["ota_phase"] = int(ota_fields[0])
-            CNC.vars["ota_progress"] = int(ota_fields[1])
+            self._vars()["ota_phase"] = int(ota_fields[0])
+            self._vars()["ota_progress"] = int(ota_fields[1])
         else:
-            CNC.vars["ota_phase"] = 0
-            CNC.vars["ota_progress"] = 0
+            self._vars()["ota_phase"] = 0
+            self._vars()["ota_progress"] = 0
 
         self.posUpdate = True
 
@@ -1588,43 +1645,43 @@ class Controller:
                     logger.warning(f"parseBigParentheses: Failed to parse line '{x}': {e}")
                     continue
         if "S" in d:
-            CNC.vars["sw_spindle"] = int(d["S"][0])
-            CNC.vars["sl_spindle"] = int(d["S"][1])
+            self._vars()["sw_spindle"] = int(d["S"][0])
+            self._vars()["sl_spindle"] = int(d["S"][1])
         if "L" in d:
-            CNC.vars["sw_laser"] = int(d["L"][0])
-            CNC.vars["sl_laser"] = int(d["L"][1])
+            self._vars()["sw_laser"] = int(d["L"][0])
+            self._vars()["sl_laser"] = int(d["L"][1])
         if "F" in d:
-            CNC.vars["sw_spindlefan"] = int(d["F"][0])
-            CNC.vars["sl_spindlefan"] = int(d["F"][1])
+            self._vars()["sw_spindlefan"] = int(d["F"][0])
+            self._vars()["sl_spindlefan"] = int(d["F"][1])
         if "V" in d:
-            CNC.vars["sw_vacuum"] = int(d["V"][0])
-            CNC.vars["sl_vacuum"] = int(d["V"][1])
+            self._vars()["sw_vacuum"] = int(d["V"][0])
+            self._vars()["sl_vacuum"] = int(d["V"][1])
         if "G" in d:
-            CNC.vars["sw_light"] = int(d["G"][0])
+            self._vars()["sw_light"] = int(d["G"][0])
         if "T" in d:
-            CNC.vars["sw_tool_sensor_pwr"] = int(d["T"][0])
+            self._vars()["sw_tool_sensor_pwr"] = int(d["T"][0])
         if "R" in d:
-            CNC.vars["sw_air"] = int(d["R"][0])
+            self._vars()["sw_air"] = int(d["R"][0])
         if "C" in d:
-            CNC.vars["sw_wp_charge_pwr"] = int(d["C"][0])
+            self._vars()["sw_wp_charge_pwr"] = int(d["C"][0])
 
         if "E" in d:
-            CNC.vars["st_x_min"] = int(d["E"][0])
-            CNC.vars["st_x_max"] = int(d["E"][1])
-            CNC.vars["st_y_min"] = int(d["E"][2])
-            CNC.vars["st_y_max"] = int(d["E"][3])
-            CNC.vars["st_z_max"] = int(d["E"][4])
-            CNC.vars["st_cover"] = int(d["E"][5])
+            self._vars()["st_x_min"] = int(d["E"][0])
+            self._vars()["st_x_max"] = int(d["E"][1])
+            self._vars()["st_y_min"] = int(d["E"][2])
+            self._vars()["st_y_max"] = int(d["E"][3])
+            self._vars()["st_z_max"] = int(d["E"][4])
+            self._vars()["st_cover"] = int(d["E"][5])
         if "P" in d:
-            CNC.vars["st_probe"] = int(d["P"][0])
-            CNC.vars["st_calibrate"] = int(d["P"][1])
+            self._vars()["st_probe"] = int(d["P"][0])
+            self._vars()["st_calibrate"] = int(d["P"][1])
         if "A" in d:
-            CNC.vars["st_atc_home"] = int(d["A"][0])
-            CNC.vars["st_tool_sensor"] = int(d["A"][1])
+            self._vars()["st_atc_home"] = int(d["A"][0])
+            self._vars()["st_tool_sensor"] = int(d["A"][1])
         if "I" in d:
-            CNC.vars["st_e_stop"] = int(d["I"][0])
+            self._vars()["st_e_stop"] = int(d["I"][0])
         if "RSSI" in d:
-            CNC.vars["RSSI"] = int(d["RSSI"][0])
+            self._vars()["RSSI"] = int(d["RSSI"][0])
 
         self.diagnoseUpdate = True
 
@@ -1671,9 +1728,27 @@ class Controller:
             return "USB" if is_usb_bulk_address(address) else "USB serial"
         return "WiFi"
 
+    def _vars(self) -> dict:
+        """Status dict for this connection.
+
+        Parses and motion commands must ignore whichever session the UI thread
+        last bound. A controller built outside a session still uses the proxy.
+        """
+        data = getattr(self, "_cnc_vars", None)
+        if isinstance(data, dict):
+            return data
+        return CNC.vars
+
+    def _bind_session_vars(self):
+        """Status parsed on this thread belongs to this connection."""
+        vars_dict = getattr(self, "_cnc_vars", None)
+        if vars_dict is not None:
+            bind_cnc_vars(vars_dict)
+
     def open(self, conn_type, address):
         if demo_is_active():
             return False
+        self._bind_session_vars()
         # init connection
         method = self._connection_method_label(conn_type, address)
         # Single user-visible connect log (monitorSerial emits one MDI Received line).
@@ -1712,12 +1787,12 @@ class Controller:
                 # before protocol probe / status polling. Vendor bulk USB does not reset.
                 time.sleep(2.0)
 
-            CNC.vars["state"] = CONNECTED
-            CNC.vars["color"] = STATECOLOR[CNC.vars["state"]]
+            self._vars()["state"] = CONNECTED
+            self._vars()["color"] = STATECOLOR[self._vars()["state"]]
             self.log.put((self.MSG_NORMAL, "Connected to machine!"))
             self._gcount = 0
             self._alarm = True
-            CNC.vars["alarm_message"] = ""
+            self._vars()["alarm_message"] = ""
             # Reset manual disconnect flag when connection is established
             self._manual_disconnect = False
             self._session_lights_applied = False
@@ -1727,7 +1802,7 @@ class Controller:
                 self.log.put((self.MSG_ERROR, "Controller clear thread error!"))
             self.comms.detect_and_select(transport)
             self.stream = transport
-            self.thread = threading.Thread(target=self.streamIO)
+            self.thread = threading.Thread(target=self.streamIO, daemon=True)
             self.thread.start()
             self._refresh_heartbeat = True
             # USB serial needs a longer post-reset grace; bulk USB and WiFi are ready sooner.
@@ -1744,6 +1819,7 @@ class Controller:
     # Close connection port
     # ----------------------------------------------------------------------
     def close(self):
+        self._bind_session_vars()
         if self.stream is None:
             return
         try:
@@ -1759,14 +1835,15 @@ class Controller:
             self.log.put((self.MSG_ERROR, "Controller close stream error!"))
         self.stream = None
         self.comms.reset()
-        CNC.vars["state"] = NOT_CONNECTED
-        CNC.vars["color"] = STATECOLOR[CNC.vars["state"]]
+        self._vars()["state"] = NOT_CONNECTED
+        self._vars()["color"] = STATECOLOR[self._vars()["state"]]
         # Signal the UI thread so monitorSerial → updateStatus picks up the
         # NOT_CONNECTED transition (reconnection popup, state cleanup, etc.).
         self.posUpdate = True
 
     def close_manual(self):
         """Close connection manually (user initiated) - don't auto-reconnect"""
+        self._bind_session_vars()
         if self.stream is None:
             return
         method = self._connection_method_label()
@@ -1787,8 +1864,8 @@ class Controller:
         self.comms.reset()
         # Set a flag to indicate this was a manual disconnection
         self._manual_disconnect = True
-        CNC.vars["state"] = NOT_CONNECTED
-        CNC.vars["color"] = STATECOLOR[CNC.vars["state"]]
+        self._vars()["state"] = NOT_CONNECTED
+        self._vars()["color"] = STATECOLOR[self._vars()["state"]]
 
     def set_reconnection_config(self, enabled, wait_time, attempts):
         """Set reconnection configuration"""
@@ -1875,8 +1952,8 @@ class Controller:
         self.openClose()
         self.stopProbe()
         self._alarm = False
-        CNC.vars["alarm_message"] = ""
-        CNC.vars["_OvChanged"] = True  # force a feed change if any
+        self._vars()["alarm_message"] = ""
+        self._vars()["_OvChanged"] = True  # force a feed change if any
         self.notBusy()
 
     def softReset(self, clearAlarm=True):
@@ -1884,13 +1961,13 @@ class Controller:
         self.stopProbe()
         if clearAlarm:
             self._alarm = False
-            CNC.vars["alarm_message"] = ""
-        CNC.vars["_OvChanged"] = True  # force a feed change if any
+            self._vars()["alarm_message"] = ""
+        self._vars()["_OvChanged"] = True  # force a feed change if any
 
     def unlock(self, clearAlarm=True):
         if clearAlarm:
             self._alarm = False
-            CNC.vars["alarm_message"] = ""
+            self._vars()["alarm_message"] = ""
         self.sendGCode("$X")
 
     def home(self, event=None):
@@ -2017,7 +2094,7 @@ class Controller:
 
     def gotoWCSHome(self):
         self.gotoSafeZ()
-        self.sendGCode("G53 G0 X%g Y%g" % (CNC.vars["wcox"], CNC.vars["wcoy"]))
+        self.sendGCode("G53 G0 X%g Y%g" % (self._vars()["wcox"], self._vars()["wcoy"]))
 
     def wcs_set_a(self, a=None):
         cmd = "G10L20P0"
@@ -2054,7 +2131,7 @@ class Controller:
         self.sendGCode(cmd)
 
     def wcsSetM(self, x=None, y=None, z=None, a=None):
-        # p = WCS.index(CNC.vars["WCS"])
+        # p = WCS.index(self._vars()["WCS"])
         cmd = "G10L2P0"
 
         pos = ""
@@ -2094,7 +2171,7 @@ class Controller:
             return
         self.executeRealtime(ord("~"))
         self._alarm = False
-        CNC.vars["alarm_message"] = ""
+        self._vars()["alarm_message"] = ""
         self._pause = False
 
     def pause(self, event=None):
@@ -2237,7 +2314,7 @@ class Controller:
                 if line.upper().startswith("ERROR:"):
                     msg = line[len("ERROR:") :].strip()
                     if msg:
-                        CNC.vars["alarm_message"] = msg
+                        self._vars()["alarm_message"] = msg
             else:
                 self.log.put((self.MSG_NORMAL, line))
         except (LookupError, ArithmeticError, ValueError) as e:
@@ -2334,6 +2411,7 @@ class Controller:
     # thread performing I/O on serial line
     # ----------------------------------------------------------------------
     def streamIO(self):
+        self._bind_session_vars()
         self.sio_status = False
         self.sio_diagnose = False
         dynamic_delay = 0.1
@@ -2418,8 +2496,8 @@ class Controller:
         if current_wcs_matches:
             # if not on community firmware or rotation angle is not set,
             # the active coordinate system is tracked through the "get wcs" command
-            if not self.is_community_firmware or not CNC.can_rotate_wcs:
-                CNC.vars["active_coord_system"] = CNC.wcs_names.index(current_wcs_matches[0])
+            if not self.is_community_firmware or not self._vars().get("can_rotate_wcs", False):
+                self._vars()["active_coord_system"] = CNC.wcs_names.index(current_wcs_matches[0])
             return
 
         wcs_pattern = r"\[(G5[4-9][.1-3]*):([^]]+)\]"
@@ -2435,7 +2513,7 @@ class Controller:
                     z = float(values[2])
                     a = float(values[3])
                     b = float(values[4])  # B is always 0
-                    if self.is_community_firmware and CNC.can_rotate_wcs:
+                    if self.is_community_firmware and self._vars().get("can_rotate_wcs", False):
                         rotation = float(values[5])
                     else:
                         rotation = 0.0

@@ -15,6 +15,7 @@ from pathlib import Path
 import PyInstaller.__main__
 import pyinstaller_versionfile
 import toml
+from msi_installer import build_msi
 from ruamel.yaml import YAML
 from update_translations import compile_mo
 
@@ -41,11 +42,26 @@ PACKAGE_PATH = PROJECT_PATH.resolve()
 ROOT_ASSETS_PATH = ROOT_PATH.joinpath(ASSETS_FOLDER).resolve()
 
 
+def _pyinstaller_source_dest(source, dest: str) -> str:
+    """``source`` and ``dest`` joined for PyInstaller's ``--add-data`` and ``--add-binary``.
+
+    PyInstaller splits the pair on ``os.pathsep``, which is ``;`` on Windows.
+    """
+    return f"{source}{os.pathsep}{dest}"
+
+
 def build_pyinstaller_args(
     os: str,
     output_filename: str,
     versionfile_path: Path | None = None,
+    onefile: bool = True,
 ) -> list[str]:
+    """Arguments for one PyInstaller run.
+
+    ``onefile`` only affects Windows. The portable download is a single self-extracting exe
+    (``onefile=True``). The MSI installer packages a plain folder instead (``onefile=False``,
+    giving ``dist/carveracontroller/``), so the app does not unpack itself to %TEMP% on every launch.
+    """
     logger.info("Build Pyinstaller args.")
     build_args = []
     script_entrypoint = f"{PACKAGE_NAME}/__main__.py"
@@ -67,15 +83,25 @@ def build_pyinstaller_args(
         build_args += ["--icon", f"{ROOT_ASSETS_PATH.joinpath('icon-src.icns')}"]
         build_args += [
             "--add-binary",
-            f"{ROOT_ASSETS_PATH.joinpath('hidapi/macos/' + platform.machine() + '/libhidapi.dylib')}:.",
+            _pyinstaller_source_dest(
+                ROOT_ASSETS_PATH.joinpath("hidapi/macos/" + platform.machine() + "/libhidapi.dylib"), "."
+            ),
         ]
     if os == "windows":
-        logger.info("Build option: onefile")
-        build_args += ["--onefile"]
+        if onefile:
+            logger.info("Build option: onefile")
+            build_args += ["--onefile"]
+        else:
+            logger.info("Build option: onedir (MSI payload)")
+            build_args += ["--onedir"]
+        build_args += ["--python-option", "X utf8"]
         logger.info(f"Output file icon: {ROOT_ASSETS_PATH.joinpath('icon-src.ico')}")
         build_args += ["--icon", f"{ROOT_ASSETS_PATH.joinpath('icon-src.ico')}"]
         logger.info(f"Add hidapi.dll binary: {ROOT_ASSETS_PATH.joinpath('hidapi/windows/hidapi.dll')}")
-        build_args += ["--add-binary", f"{ROOT_ASSETS_PATH.joinpath('hidapi/windows/hidapi.dll')}:."]
+        build_args += [
+            "--add-binary",
+            _pyinstaller_source_dest(ROOT_ASSETS_PATH.joinpath("hidapi/windows/hidapi.dll"), "."),
+        ]
         logger.info("Add win32timezone to hidden imports")
         build_args += ["--hiddenimport", "win32timezone"]
     else:
@@ -94,8 +120,16 @@ def build_pyinstaller_args(
         "carveracontroller.addons.stock.simulator.native.lib._stock_carve",
     ]
 
+    # Registered at import from kivy_matplotlib_widget/fonts/NavigationIcons.ttf.
+    # The path is built from __file__, so PyInstaller does not pick the file up.
+    logger.info("Collect kivy_matplotlib_widget data files (NavigationIcons.ttf)")
+    build_args += ["--collect-data", "kivy_matplotlib_widget"]
+
     logger.info(f"Add bundled package assets: {PACKAGE_PATH}")
-    build_args += ["--add-data", f"{PACKAGE_PATH}:carveracontroller"]
+    build_args += ["--add-data", _pyinstaller_source_dest(PACKAGE_PATH, "carveracontroller")]
+    fonts_path = ROOT_PATH / "assets" / "fonts"
+    logger.info(f"Add bundled fonts: {fonts_path}")
+    build_args += ["--add-data", _pyinstaller_source_dest(fonts_path, "assets/fonts")]
 
     logger.info("Build options: noconsole, noconfirm, noupx, clean")
     build_args += [
@@ -512,6 +546,12 @@ def main():
 
     parser.add_argument("--no-appimage", dest="appimage", action="store_false")
 
+    parser.add_argument(
+        "--msi",
+        action="store_true",
+        help="Windows only: also build the onedir payload used by the MSI installer.",
+    )
+
     parser.add_argument("--automation", action="store_true", help="Enable automation mode for CI environments")
 
     parser.add_argument(
@@ -532,6 +572,9 @@ def main():
     package_version = args.version
     output_filename = PACKAGE_NAME
     versionfile_path = None
+
+    if args.msi and os_name != "windows":
+        parser.error("--msi is only supported with --os windows")
 
     logger.info(f"Version determined to be {package_version}")
 
@@ -616,7 +659,22 @@ def main():
         )
         run_pyinstaller(build_args=build_args)
 
+        if args.msi:
+            # Second PyInstaller run for the installer. dist/carveracontroller.exe (portable) and
+            # dist/carveracontroller/ (MSI payload) have different names, so both outputs coexist.
+            logger.info("Building onedir payload for the MSI installer")
+            msi_build_args = build_pyinstaller_args(
+                os=os_name,
+                output_filename=output_filename,
+                versionfile_path=versionfile_path,
+                onefile=False,
+            )
+            run_pyinstaller(build_args=msi_build_args)
+
     ######### Post PyInstaller tweaks #########
+    if os_name == "windows" and args.msi:
+        build_msi(package_version)
+
     if os_name == "linux":
         # Need to remove some libs for opinionated backwards compatibility
         # https://github.com/pyinstaller/pyinstaller/issues/6993

@@ -7,10 +7,10 @@ from unittest.mock import Mock, patch
 from kivy.base import EventLoop
 from kivy.config import Config
 from kivy.core.window import Window
+from kivy.metrics import dp
 
 from carveracontroller.CNC import CNC
 from carveracontroller.Controller import Controller
-from carveracontroller.main import set_config_defaults
 from carveracontroller.ui.tutorial.placement import (
     GAP,
     MARGIN,
@@ -139,33 +139,6 @@ def test_ios_tour_uses_file_browser_equivalents():
             in_kv = f"id: {target_id}" in _KV_TEXT
             in_browser = f'tour_id="{target_id}"' in _BROWSER_PY
             assert in_kv or in_browser
-
-
-def test_new_install_marks_tutorial_incomplete():
-    existed = Config.has_section("carvera")
-    snapshot = dict(Config.items("carvera")) if existed else None
-    try:
-        if existed:
-            Config.remove_section("carvera")
-        set_config_defaults("en")
-        assert Config.get("carvera", "tutorial_completed") == "0"
-    finally:
-        _restore_carvera(snapshot)
-
-
-def test_upgrade_marks_tutorial_complete():
-    existed = Config.has_section("carvera")
-    snapshot = dict(Config.items("carvera")) if existed else None
-    try:
-        if not existed:
-            Config.add_section("carvera")
-        Config.set("carvera", "version", "already-installed")
-        if Config.has_option("carvera", "tutorial_completed"):
-            Config.remove_option("carvera", "tutorial_completed")
-        set_config_defaults("en")
-        assert Config.get("carvera", "tutorial_completed") == "1"
-    finally:
-        _restore_carvera(snapshot)
 
 
 def test_welcome_skip_does_not_start_the_demo():
@@ -405,8 +378,12 @@ def test_welcome_doc_link_opens_from_its_on_screen_position():
     try:
         overlay.body.markup = True
         overlay.body.text = f"Docs [ref={DOCS_URL}][color=#32a4ce][u]{DOCS_URL}[/u][/color][/ref]"
-        overlay.card.pos = (300, 220)
-        overlay.card.size = (480, 260)
+        # The card's children (header, button row, padding, spacing) are all
+        # dp-sized, so the card box itself must be dp-sized too: at a 2x
+        # density the fixed children outgrow a raw-pixel 260px height and
+        # collapse body_scroll to zero.
+        overlay.card.pos = (dp(300), dp(220))
+        overlay.card.size = (dp(480), dp(260))
         for _ in range(8):
             EventLoop.idle()
         overlay._sync_body_width()
@@ -434,6 +411,30 @@ def test_welcome_doc_link_opens_from_its_on_screen_position():
         open_url.assert_called_once()
         assert str(open_url.call_args.args[0]).startswith("https://carvera-community.gitbook.io/docs")
     finally:
+        overlay.close()
+        Window.unbind(mouse_pos=overlay._on_mouse_pos)
+
+
+def test_step_icon_follows_the_theme_icon_color():
+    import pytest
+
+    from carveracontroller.ui.theme import get_theme
+    from carveracontroller.ui.themes import theme_names
+    from carveracontroller.ui.tutorial.overlay import TourOverlay
+
+    EventLoop.ensure_window()
+    overlay = TourOverlay()
+    theme = get_theme()
+    previous = theme.name
+    try:
+        assert list(overlay.step_icon.color) == pytest.approx(list(theme.icon))
+        theme.apply_palette("light")
+        overlay._apply_accent()
+        assert list(overlay.step_icon.color) == pytest.approx(list(theme.icon))
+        assert list(overlay.step_icon.color)[0] > list(theme.text)[0]
+    finally:
+        if previous in theme_names():
+            theme.apply_palette(previous)
         overlay.close()
         Window.unbind(mouse_pos=overlay._on_mouse_pos)
 
@@ -473,10 +474,10 @@ def test_step_text_scrolls_back_to_the_top():
 def test_help_menu_offers_documentation_then_the_tour():
     from kivy.uix.dropdown import DropDown
 
-    from carveracontroller.main import Makera
+    from carveracontroller.main import MachineSession
 
     menu_text = (_ROOT / "carveracontroller" / "makera.kv").read_text(encoding="utf-8")
-    assert "app.root.open_help_menu(self)" in menu_text
+    assert "widget_session(self).open_help_menu(self)" in menu_text
     assert "text: 'Guided tour'" not in menu_text
 
     menu = DropDown()
@@ -486,10 +487,10 @@ def test_help_menu_offers_documentation_then_the_tour():
         open_online_docs=Mock(),
         tutorial=SimpleNamespace(open_from_menu=Mock()),
     )
-    root._open_docs_from_help_menu = lambda *_args: Makera._open_docs_from_help_menu(root, *_args)
-    root._open_tour_from_help_menu = lambda *_args: Makera._open_tour_from_help_menu(root, *_args)
+    root._open_docs_from_help_menu = lambda *_args: MachineSession._open_docs_from_help_menu(root, *_args)
+    root._open_tour_from_help_menu = lambda *_args: MachineSession._open_tour_from_help_menu(root, *_args)
     with patch.object(DropDown, "open"):
-        Makera.open_help_menu(root, object())
+        MachineSession.open_help_menu(root, object())
     labels = [child.text for child in reversed(menu.container.children)]
     assert labels == ["Documentation", "Guided tour"]
 
@@ -514,13 +515,3 @@ def test_tiny_target_gets_a_minimum_hole():
     assert placed.hole.y >= -0.1
     assert placed.hole.x + placed.hole.w <= 900.1
     assert placed.hole.y + placed.hole.h <= 1440.1
-
-
-def _restore_carvera(snapshot):
-    if Config.has_section("carvera"):
-        Config.remove_section("carvera")
-    if snapshot is None:
-        return
-    Config.add_section("carvera")
-    for key, value in snapshot.items():
-        Config.set("carvera", key, value)

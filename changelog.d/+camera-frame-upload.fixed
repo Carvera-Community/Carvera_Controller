@@ -1,0 +1,1 @@
+Improved UI performance for Z1 camera view. JPEG decode runs on a reader thread and the texture is reused while the resolution stays the same.

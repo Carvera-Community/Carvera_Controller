@@ -8,7 +8,6 @@ from kivy.clock import Clock
 from kivy.properties import BooleanProperty, StringProperty
 from kivy.uix.modalview import ModalView
 
-from carveracontroller.CNC import CNC
 from carveracontroller.Controller import NOT_CONNECTED
 from carveracontroller.pcb_height import HeightMap
 from carveracontroller.translation import tr
@@ -48,7 +47,7 @@ class PcbRun:
             and controller.stream is self.stream
             and self.reader is not None
             and controller.thread is self.reader
-            and CNC.vars["state"] not in ("Alarm", "Sleep", NOT_CONNECTED)
+            and controller._vars()["state"] not in ("Alarm", "Sleep", NOT_CONNECTED)
         )
 
     def repair_command(self, action, seconds=0):
@@ -67,7 +66,7 @@ class PcbRun:
             self.pickup_ready = False
         self.state = {2: "estimating", 3: "retrying", 4: "parking", 5: "picking"}[action]
         duration = f" D{seconds}" if seconds else ""
-        return f"M376.{action} Q{self.job} I{self.index} R{self.revision}{duration}"
+        return f"M377.{action} Q{self.job} I{self.index} R{self.revision}{duration}"
 
     def fresh_power(self):
         return self.pickup_ready and self.report_at is not None and monotonic() - self.report_at < 5
@@ -106,22 +105,27 @@ class PcbRun:
             if revision <= self.revision:
                 return None
             total = self.nx * self.ny
-            if (not 0 < index < total or not 0 < cursor <= total or self.points
-                    or not all(math.isfinite(float(v)) for v in (x, y))):
+            if (
+                not 0 < index < total
+                or not 0 < cursor <= total
+                or self.points
+                or not all(math.isfinite(float(v)) for v in (x, y))
+            ):
                 raise ValueError("Invalid missed PCB point")
             row, col = divmod(cursor, self.nx)
             if cursor < total and index != row * self.nx + (self.nx - 1 - col if row % 2 else col):
                 raise ValueError("PCB scan position mismatch")
             self.index, self.revision = index, revision
             self.state, self.missed, self.estimate = "point", True, None
-            progress = (tr._("Grid point") + f" {cursor + 1}/{total}" if cursor < total
-                        else tr._("Surface recheck"))
-            self.description = "\n".join([
-                progress + "  ·  " + tr._("Probe did not trigger"),
-                f"X {x}    Y {y} mm   " + tr._("(machine coordinates)"),
-                tr._("Scan held at clearance. Check the probe and workholding."),
-                tr._("Retry checks the original reference, then resumes at this point."),
-            ])
+            progress = tr._("Grid point") + f" {cursor + 1}/{total}" if cursor < total else tr._("Surface recheck")
+            self.description = "\n".join(
+                [
+                    progress + "  ·  " + tr._("Probe did not trigger"),
+                    f"X {x}    Y {y} mm   " + tr._("(machine coordinates)"),
+                    tr._("Scan held at clearance. Check the probe and workholding."),
+                    tr._("Retry checks the original reference, then resumes at this point."),
+                ]
+            )
             return "repair"
         if fields[1] == "REPAIR":
             _, _, _, index, revision, x, y, reference, measured, estimate = fields
@@ -224,7 +228,7 @@ class PcbRepairPopup(ModalView):
             self._timer.cancel()
 
     def update_voltage(self, *_):
-        voltage = CNC.vars.get("wpvoltage", 0)
+        voltage = self.controller._vars().get("wpvoltage", 0)
         self.voltage = tr._("Last reported probe voltage") + (f"   {voltage:.2f} V" if voltage else "   —")
 
         run = self.run

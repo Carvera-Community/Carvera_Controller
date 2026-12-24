@@ -18,9 +18,13 @@ from kivy.uix.modalview import ModalView
 from kivy.uix.recycleview.views import RecycleDataViewBehavior
 from kivy.utils import platform as kivy_platform
 
+from carveracontroller.config_store import config_write_one
+from carveracontroller.connections import session_machine_model, visible_machine
 from carveracontroller.translation import tr
 from carveracontroller.ui.common.action_button import PopupActionButton
 from carveracontroller.ui.common.compact import COMPACT_WIDTH_DP, is_compact_width
+from carveracontroller.ui.config_history import ConfigHistoryPopup
+from carveracontroller.ui.theme import DARK, get_theme
 from carveracontroller.updater import (
     ChannelStatus,
     UpdateSnapshot,
@@ -43,12 +47,15 @@ from carveracontroller.updater.version import parse_version
 TAB_CONTROLLER = "controller"
 TAB_FIRMWARE = "firmware"
 
-_BADGE_COLORS = {
-    "enhancement": [32 / 255, 114 / 255, 148 / 255, 1],
-    "fixed": [46 / 255, 125 / 255, 50 / 255, 1],
-    "change": [150 / 255, 110 / 255, 40 / 255, 1],
-    "breaking": [160 / 255, 55 / 255, 55 / 255, 1],
-}
+
+def _badge_color(kind: str) -> list:
+    theme = get_theme()
+    by_kind = {
+        "fixed": theme.success,
+        "change": theme.warning,
+        "breaking": theme.danger,
+    }
+    return list(by_kind.get(kind, [0.0, 0.0, 0.0, 0.0]))
 
 
 class UpdateNotesRow(RecycleDataViewBehavior, BoxLayout):
@@ -60,7 +67,7 @@ class UpdateNotesRow(RecycleDataViewBehavior, BoxLayout):
     show_bullet = BooleanProperty(False)
     body_font_size = NumericProperty(13)
     body_bold = BooleanProperty(False)
-    body_color = ListProperty([220 / 255, 220 / 255, 220 / 255, 1])
+    body_color = ListProperty(list(DARK["text"]))
     links = ListProperty([])
 
     def __init__(self, **kwargs):
@@ -113,16 +120,19 @@ class UpgradePopup(ModalView):
         super().on_open()
         Window.bind(size=self._on_window_size)
         app = App.get_running_app()
-        if app is not None:
-            app.bind(state=self._on_app_state, model=self._on_app_state)
+        machine = visible_machine(app)
+        if machine is not None and hasattr(machine, "bind"):
+            machine.bind(state=self._on_app_state, model=self._on_app_state)
+            self._bound_machine = machine
         self.set_compact_from_window()
         self._sync_chrome()
 
     def on_dismiss(self):
         Window.unbind(size=self._on_window_size)
-        app = App.get_running_app()
-        if app is not None:
-            app.unbind(state=self._on_app_state, model=self._on_app_state)
+        machine = getattr(self, "_bound_machine", None)
+        if machine is not None:
+            machine.unbind(state=self._on_app_state, model=self._on_app_state)
+        self._bound_machine = None
         return super().on_dismiss()
 
     def set_tab(self, tab: str):
@@ -237,6 +247,22 @@ class UpgradePopup(ModalView):
         makera = _makera()
         if makera is not None:
             makera.start_back_up_config()
+
+    def _config_history_context(self):
+        app = App.get_running_app()
+        history = getattr(app, "config_history", None)
+        if history is None or not self._machine_connected():
+            return None
+        get_key = getattr(visible_machine(app), "machine_config_history_key", None)
+        key = get_key() if get_key is not None else None
+        return (history, key) if key is not None else None
+
+    def on_config_history(self):
+        context = self._config_history_context()
+        if context is not None:
+            history, key = context
+            machine = visible_machine(App.get_running_app())
+            ConfigHistoryPopup(history, key, current_snapshot=machine.confirmed_config_snapshot(key)).open()
 
     def _on_window_size(self, *_args):
         was_compact = self.compact
@@ -373,7 +399,7 @@ class UpgradePopup(ModalView):
 
     def _machine_connected(self) -> bool:
         app = App.get_running_app()
-        return app is not None and app.state != "N/A"
+        return app is not None and visible_machine(app).state != "N/A"
 
     def _firmware_actions(self):
         snapshot = self._snapshot
@@ -381,12 +407,12 @@ class UpgradePopup(ModalView):
         app = App.get_running_app()
         makera = _makera()
         connected = self._machine_connected()
-        idle = app is not None and app.state == "Idle"
+        idle = app is not None and visible_machine(app).state == "Idle"
         transferring = bool(
             makera is not None and (getattr(makera, "uploading", False) or getattr(makera, "downloading", False))
         )
         backup_supported = kivy_platform not in ("android", "ios")
-        machine_model = getattr(app, "model", "") if app is not None else ""
+        machine_model = session_machine_model(visible_machine(app)) if app is not None else ""
         return firmware_actions(
             release,
             connected=connected,
@@ -410,6 +436,7 @@ class UpgradePopup(ModalView):
             key = ("controller", version, actions.can_download, self.compact)
         else:
             actions = self._firmware_actions()
+            can_config_history = self._config_history_context() is not None
             key = (
                 "firmware",
                 version,
@@ -417,6 +444,7 @@ class UpgradePopup(ModalView):
                 actions.one_click_supported,
                 actions.can_install_from_file,
                 actions.can_backup,
+                can_config_history,
                 self.compact,
             )
         if key == self._footer_key:
@@ -461,6 +489,14 @@ class UpgradePopup(ModalView):
                         disabled=not actions.can_backup,
                     )
                 )
+            bar.add_widget(
+                self._footer_btn(
+                    tr._("Config history"),
+                    self.on_config_history,
+                    icon="data/history.png",
+                    disabled=not can_config_history,
+                )
+            )
 
     def _footer_btn(self, text, callback, *, icon="", primary=False, disabled=False):
         extra = dp(50) if icon else dp(20)
@@ -491,10 +527,7 @@ def _config_flag(key: str, default: bool) -> bool:
 
 
 def _set_config_flag(key: str, value: bool) -> None:
-    if not Config.has_section("carvera"):
-        Config.add_section("carvera")
-    Config.set("carvera", key, "1" if value else "0")
-    Config.write()
+    config_write_one("carvera", key, "1" if value else "0")
 
 
 def _current_version_text(current: str, *, missing: str) -> str:
@@ -569,11 +602,11 @@ def _note_view_data(row, height: float) -> dict:
         "text": row.text,
         "markup_text": row.markup or row.text,
         "badge": row.badge,
-        "badge_color": _BADGE_COLORS.get(row.kind, [0.0, 0.0, 0.0, 0.0]),
+        "badge_color": _badge_color(row.kind),
         "show_bullet": row.kind == "bullet",
         "body_font_size": _note_font_size(row.kind),
         "body_bold": heading,
-        "body_color": [50 / 255, 164 / 255, 206 / 255, 1] if heading else [220 / 255, 220 / 255, 220 / 255, 1],
+        "body_color": list(get_theme().accent_text if heading else get_theme().text),
         "links": list(row.links),
         "height": height,
     }
@@ -601,7 +634,7 @@ def _measure_note_height(row, wrap_width: float) -> float:
 
 def _core_label(text: str, font_size: float, **kwargs) -> CoreLabel:
     try:
-        label = CoreLabel(text=text, font_size=font_size, font_name="ARIALUNI", **kwargs)
+        label = CoreLabel(text=text, font_size=font_size, font_name=get_theme().font_default, **kwargs)
         label.refresh()
         return label
     except Exception:

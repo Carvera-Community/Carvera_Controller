@@ -12,9 +12,11 @@ from kivy.config import Config
 from kivy.uix.screenmanager import NoTransition
 from kivy.uix.scrollview import ScrollView
 
-from carveracontroller.Controller import NOT_CONNECTED, STATECOLOR
+from carveracontroller.config_store import config_write_one
+from carveracontroller.Controller import NOT_CONNECTED
 from carveracontroller.translation import tr
 from carveracontroller.ui.file_browser.sources import LOCATION_DEVICE, is_ios_platform
+from carveracontroller.ui.theme import machine_state_color
 from carveracontroller.ui.tutorial.overlay import TourOverlay
 from carveracontroller.ui.tutorial.placement import Rect
 from carveracontroller.ui.tutorial.policy import (
@@ -43,12 +45,12 @@ def apply_demo_readout(root) -> None:
     app = App.get_running_app()
     if app is None:
         return
-    app.state = "Idle"
+    app.session.state = "Idle"
     status = getattr(root, "status_data_view", None)
     if status is not None:
         status.main_text = "Idle"
         status.minr_text = "practice"
-        status.color = STATECOLOR["Idle"]
+        status.color = machine_state_color("Idle")
     _pair(getattr(root, "x_data_view", None), "12.000", "48.000")
     _pair(getattr(root, "y_data_view", None), "8.000", "24.000")
     _pair(getattr(root, "z_data_view", None), "5.000", "-1.000")
@@ -74,7 +76,7 @@ def _pair(widget, main: str, minor: str) -> None:
 class Tutorial:
     """Welcome card, then the practice spotlight"""
 
-    def __init__(self, root):
+    def __init__(self, root) -> None:
         self.root = root
         self.phase: str | None = None
         self.index = 0
@@ -85,7 +87,7 @@ class Tutorial:
         self._open_dropdown_name: str | None = None
         self._loaded_demo = False
         self._demo_path = ""
-        self._load_thread = None
+        self._load_thread: threading.Thread | None = None
         self._saved_local = ""
         self._saved_remote = ""
         self._saved_show_bar = False
@@ -136,9 +138,9 @@ class Tutorial:
             return
         self._disconnect_for_tour()
         app = App.get_running_app()
-        self._saved_local = app.selected_local_filename if app is not None else ""
-        self._saved_remote = app.selected_remote_filename if app is not None else ""
-        self._saved_show_bar = bool(app.show_gcode_ctl_bar) if app is not None else False
+        self._saved_local = app.session.selected_local_filename if app is not None else ""
+        self._saved_remote = app.session.selected_remote_filename if app is not None else ""
+        self._saved_show_bar = bool(app.session.show_gcode_ctl_bar) if app is not None else False
         self._loaded_demo = False
         self._demo_path = ""
         self._load_thread = None
@@ -266,7 +268,7 @@ class Tutorial:
             self._ensure_sample()
             app = App.get_running_app()
             if app is not None:
-                app.show_gcode_ctl_bar = True
+                app.session.show_gcode_ctl_bar = True
             self._switch_screen(getattr(root, "cmd_manager", None), "gcode_cmd_page")
 
     def _switch_screen(self, manager, name: str) -> None:
@@ -363,8 +365,8 @@ class Tutorial:
             return
         app = App.get_running_app()
         if app is not None:
-            app.selected_local_filename = self._demo_path
-            app.selected_remote_filename = ""
+            app.session.selected_local_filename = self._demo_path
+            app.session.selected_remote_filename = ""
         self._loaded_demo = True
         thread = threading.Thread(target=self.root.load_gcode_file, args=(self._demo_path,), daemon=True)
         self._load_thread = thread
@@ -373,7 +375,7 @@ class Tutorial:
     def _restore_files(self) -> None:
         app = App.get_running_app()
         if app is not None:
-            app.show_gcode_ctl_bar = self._saved_show_bar
+            app.session.show_gcode_ctl_bar = self._saved_show_bar
         if not self._loaded_demo:
             return
         saved_local = self._saved_local
@@ -414,15 +416,15 @@ class Tutorial:
         app = App.get_running_app()
         if saved_local and os.path.isfile(saved_local):
             if app is not None:
-                app.selected_local_filename = saved_local
-                app.selected_remote_filename = saved_remote
+                app.session.selected_local_filename = saved_local
+                app.session.selected_remote_filename = saved_remote
             threading.Thread(target=root.load_gcode_file, args=(saved_local,), daemon=True).start()
             return
         if hasattr(root, "clear_selection"):
             root.clear_selection()
         if app is not None:
-            app.selected_local_filename = saved_local
-            app.selected_remote_filename = saved_remote
+            app.session.selected_local_filename = saved_local
+            app.session.selected_remote_filename = saved_remote
 
     def _delete_demo_file(self) -> None:
         path = self._demo_path
@@ -549,7 +551,7 @@ class Tutorial:
 
     def _decision(self) -> str:
         app = App.get_running_app()
-        state = app.state if app is not None else NOT_CONNECTED
+        state = app.session.state if app is not None else NOT_CONNECTED
         controller = getattr(self.root, "controller", None)
         link_busy = False
         if controller is not None:
@@ -594,8 +596,7 @@ class Tutorial:
         self.root.manually_input_ip()
 
     def _mark_completed(self) -> None:
-        Config.set("carvera", "tutorial_completed", "1")
-        Config.write()
+        config_write_one("carvera", "tutorial_completed", "1")
 
     def _close_overlay(self) -> None:
         self._layout_token += 1

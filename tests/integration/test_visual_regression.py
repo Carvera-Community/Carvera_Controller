@@ -119,7 +119,7 @@ class TestConnectedIdleState:
     def test_settings_popup(self, kivy_app, connected_idle_state, update_references):
         name = "connected_idle_settings_popup"
         kivy_app.root.content.current = "Control"
-        App.get_running_app().model = "C1"
+        App.get_running_app().session.model = "C1"
         kivy_app.root.config_loaded = True
         # Pre-populate setting_list with defaults from config JSON so
         # load_machine_config doesn't fail on missing keys
@@ -149,6 +149,12 @@ class TestAlarmState:
         kivy_app.root.content.current = "Control"
         apply_machine_state(kivy_app)
         capture_screenshot(kivy_app, name)
+        # Applying the alarm state opened the halt popup via updateStatus.
+        # Dismiss it before finishing: nothing calls updateStatus again to
+        # clean up, and a modal left on the Window blocks tooltips (and other
+        # is_blocked_by_modal checks) for every later test in the session.
+        if kivy_app.root.unlock_popup.showing:
+            kivy_app.root.unlock_popup.dismiss()
         if update_references:
             save_reference(name)
         else:

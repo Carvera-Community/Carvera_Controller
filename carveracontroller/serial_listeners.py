@@ -2,7 +2,7 @@
 Serial line notification for addons.
 
 Incoming lines from the machine are processed on a background thread in
-``Makera.monitorSerial()``.  After each line is read from
+``MachineSession.monitorSerial()``.  After each line is read from
 ``Controller.log``, ``dispatch_serial_line()`` forwards it to registered
 listeners on the **Kivy main thread** via ``Clock.schedule_once``.
 
@@ -25,20 +25,22 @@ from kivy.clock import Clock
 
 logger = logging.getLogger(__name__)
 
-_listeners: dict[int, Callable[[int, str], None]] = {}
+_listeners: dict[int, tuple[Callable[[int, str], None], object | None]] = {}
 _next_id = 0
 _lock = threading.Lock()
 
 
 def register_serial_listener(
     callback: Callable[[int, str], None],
+    *,
+    session=None,
 ) -> int:
     """Register a listener; returns a handle for :func:`unregister_serial_listener`."""
     global _next_id
     with _lock:
         _next_id += 1
         hid = _next_id
-        _listeners[hid] = callback
+        _listeners[hid] = (callback, session)
     return hid
 
 
@@ -48,7 +50,7 @@ def unregister_serial_listener(handle: int) -> None:
         _listeners.pop(handle, None)
 
 
-def dispatch_serial_line(msg_kind: int, line: str) -> None:
+def dispatch_serial_line(msg_kind: int, line: str, *, session=None) -> None:
     """
     Called from the serial reader thread for each line dequeued from
     ``Controller.log``. Schedules one main-thread tick that invokes all
@@ -62,7 +64,7 @@ def dispatch_serial_line(msg_kind: int, line: str) -> None:
 
     def _run(_dt):
         with _lock:
-            cbs = tuple(_listeners.values())
+            cbs = tuple(cb for cb, owner in _listeners.values() if owner is None or owner is session)
         if not cbs:
             return
         for cb in cbs:

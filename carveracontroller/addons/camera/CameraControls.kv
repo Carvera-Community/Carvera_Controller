@@ -1,3 +1,4 @@
+#:import widget_session carveracontroller.connections.widget_session
 #:import tr carveracontroller.__main__.tr
 #:import ADJUST_MIN carveracontroller.addons.camera.CameraView.ADJUST_MIN
 #:import ADJUST_MAX carveracontroller.addons.camera.CameraView.ADJUST_MAX
@@ -9,21 +10,22 @@
     visible: False
     anchor_x: 'left'
     anchor_y: 'top'
+    padding: 0, 0, 0, (dp(4) if self.visible else 0)
     size_hint_y: None
-    height: '50dp' if self.visible else 0
+    height: (dp(25) + dp(4)) if self.visible else 0
     opacity: 1 if self.visible else 0
 
 <CameraAdjustPanel@BoxLayout>:
     visible: False
     orientation: 'vertical'
     size_hint_y: None
-    height: ('276dp' if app.timelapse_status else '200dp') if self.visible else 0
+    height: ('276dp' if app.session.timelapse_status else '200dp') if self.visible else 0
     opacity: 1 if self.visible else 0
     padding: '8dp'
     spacing: '4dp'
     canvas.before:
         Color:
-            rgba: 0, 0, 0, 0.6
+            rgba: app.theme.overlay_strong
         Rectangle:
             pos: self.pos
             size: self.size
@@ -45,39 +47,43 @@
     adjust_open: False
     orientation: 'vertical'
     size_hint: None, None
-    width: '250dp' if root.adjust_open and app.camera_streaming else '50dp'
+    width: '250dp' if root.adjust_open and app.session.camera_streaming else '25dp'
     height: self.minimum_height
     CameraButtonSlot:
-        visible: app.camera_streaming
+        visible: app.session.camera_streaming
         TransparentButton:
             icon: 'data/configure.png'
+            icon_size: 16
             active: root.adjust_open
+            chrome: True
             size_hint: None, None
-            width: '50dp'
-            height: self.parent.height
+            width: '25dp'
+            height: '25dp' if self.parent and self.parent.visible else 0
             on_release:
                 root.adjust_open = not root.adjust_open
     CameraButtonSlot:
-        visible: app.camera_streaming and app.sd_videos_available
+        visible: app.session.camera_streaming and app.session.sd_videos_available
         TransparentButton:
-            icon: 'data/file.png'
+            icon: 'data/file-outline.png'
+            icon_size: 16
+            chrome: True
             tooltip_txt: tr._('Browse videos')
             size_hint: None, None
-            width: '50dp'
-            height: self.parent.height
+            width: '25dp'
+            height: '25dp' if self.parent and self.parent.visible else 0
             on_release:
-                app.root.open_videos_browser()
+                widget_session(self).open_videos_browser()
     CameraAdjustPanel:
-        visible: root.adjust_open and app.camera_streaming
+        visible: root.adjust_open and app.session.camera_streaming
         Label:
-            text: app.timelapse_status_text
+            text: app.session.timelapse_status_text
             font_size: '13sp'
             halign: 'left'
             valign: 'top'
-            color: 0.92, 0.92, 0.92, 1
+            color: app.theme.text
             size_hint_y: None
-            height: self.texture_size[1] if app.timelapse_status else 0
-            opacity: 1 if app.timelapse_status else 0
+            height: self.texture_size[1] if app.session.timelapse_status else 0
+            opacity: 1 if app.session.timelapse_status else 0
             text_size: self.width, None
         BoxLayout:
             Label:
@@ -85,25 +91,25 @@
                 size_hint_x: 0.42
                 font_size: '13sp'
             Spinner:
-                text: RESOLUTION_LABELS[app.camera_resolution]
+                text: RESOLUTION_LABELS[app.session.camera_resolution]
                 values: RESOLUTION_CHOICES
                 on_text:
-                    app.root.set_camera_resolution(self.text)
+                    widget_session(self).set_camera_resolution(self.text)
         CameraAdjustRow:
             label_text: tr._('Brightness')
-            value: app.camera_brightness
-            on_value: app.camera_brightness = self.value
+            value: app.session.camera_brightness
+            on_value: app.session.camera_brightness = self.value
         CameraAdjustRow:
             label_text: tr._('Contrast')
-            value: app.camera_contrast
-            on_value: app.camera_contrast = self.value
+            value: app.session.camera_contrast
+            on_value: app.session.camera_contrast = self.value
         CameraAdjustRow:
             label_text: tr._('Gamma')
-            value: app.camera_gamma
-            on_value: app.camera_gamma = self.value
+            value: app.session.camera_gamma
+            on_value: app.session.camera_gamma = self.value
         Button:
             text: tr._('Reset')
             on_release:
-                app.camera_brightness = ADJUST_DEFAULT
-                app.camera_contrast = ADJUST_DEFAULT
-                app.camera_gamma = ADJUST_DEFAULT
+                app.session.camera_brightness = ADJUST_DEFAULT
+                app.session.camera_contrast = ADJUST_DEFAULT
+                app.session.camera_gamma = ADJUST_DEFAULT

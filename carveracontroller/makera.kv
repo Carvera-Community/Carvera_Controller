@@ -1,9 +1,12 @@
 #:kivy 1.11.1
+#:import widget_session carveracontroller.connections.widget_session
 #:import Factory kivy.factory.Factory
 #:import digitize_v carveracontroller.Utils.digitize_v
 #:import tr carveracontroller.__main__.tr
+#:import StaticMatplotFigureTwinx carveracontroller.ui.graph_widget_twinx
 #:import _ carveracontroller.ui.LocalFilePicker
 #:import _ carveracontroller.ui.common
+#:import _ carveracontroller.ui.code_editor
 #:import _ carveracontroller.ui.config_run
 #:import _ carveracontroller.ui.file_browser
 #:import _ carveracontroller.ui.DirectoryView
@@ -20,6 +23,7 @@
 #:import LASER_TOOL_NUMBER carveracontroller.CNC.LASER_TOOL_NUMBER
 #:import ZPROBE_TOOL_NUMBER carveracontroller.CNC.ZPROBE_TOOL_NUMBER
 #:import PROBE_3D_TOOL_NUMBER carveracontroller.CNC.PROBE_3D_TOOL_NUMBER
+#:include ui/theme.kv
 #:include ui/GcodeColorSchemePanel.kv
 #:include ui/SimStatsHud.kv
 #:include addons/tooltips/Tooltips.kv
@@ -28,45 +32,55 @@
 #:include ui/DirectoryView.kv
 #:include ui/DropDownSplitter.kv
 #:include ui/common/action_button.kv
+#:include ui/code_editor/GcodeCodeInput.kv
 #:include ui/file_browser/FileBrowserPopup.kv
+#:include ui/file_browser/FileBrowserEditorPopup.kv
+#:include ui/file_sim_info/FileSimInfoPopup.kv
 #:include ui/config_run/CoordPopup.kv
 #:include ui/CmdPaneTab.kv
 #:include ui/GCodePageBar.kv
 #:include ui/updates/UpgradePopup.kv
+#:include ui/config_history/ConfigHistoryPopup.kv
 #:include addons/probing/ProbingPopup.kv
 #:include ui/popups/set_position/set_position.kv
 #:include ui/popups/adv_calibrate/adv_calibrate.kv
+#:include ui/popups/tool_comp/tool_comp.kv
 #:include addons/cmm_workbench/ui/CMMWorkbenchPopup.kv
 #:include addons/facing/FacingWizardPopup.kv
 #:include addons/stock/ui/StockSettingsPopup.kv
 #:include addons/beds/ui/BedSettingsPopup.kv
 #:include addons/camera/CameraControls.kv
 #:include ui/PcbMapPopup.kv
+#:include ui/GraphControls.kv
 
 <Label>:
-    font_name: 'ARIALUNI'
+    font_name: app.theme.font_default
 
 <TextInput>:
-    font_name: 'ARIALUNI'
+    font_name: app.theme.font_default
     write_tab: False
 
 <WideProgressBar@BoxLayout>:
     value: 0
-    color: 52/255, 166/255, 208/255, 1
+    # Kv builds the canvas before it applies expression properties, and this
+    # widget has no color property of its own, so `self.color` is still None
+    # at that point. The fallback keeps the first draw valid. Instances set
+    # the semantic bar colors.
+    color: app.theme.accent_text
     canvas:
         Color:
-            rgba: 50/255, 50/255, 50/255, 1
+            rgba: app.theme.track
         Rectangle:
             pos: self.pos
             size: self.width - dp(5) if self.width > 0 else 0, self.height if self.width > 0 else 0
         Color:
-            rgba: self.color
+            rgba: self.color or app.theme.accent_text
         Rectangle:
             pos: self.pos
             size: (self.width - dp(5)) * (self.value / 100.0) + 5 if self.width > 0 else 0, self.height if self.width > 0 else 0
 
 <CheckBox>:
-    color: 255, 255, 255, 1
+    color: app.theme.icon
 
 <MCQCheckBox@CheckBox>:
     size_hint: 0.15, 1
@@ -89,26 +103,39 @@
     text: ''
     size_hint_x: None
     notify: False
-    canvas.before:
-        Color:
-            rgba: 80/255, 80/255, 80/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     Label:
         text: root.text if root.text else ''
+        # The button face is the accent while pressed. The caption follows the
+        # fill text. Gray artwork takes the icon tint; colored artwork does not.
+        color: app.theme.button_text('normal', root.state, root.disabled, True, app.theme.revision)
         canvas.before:
             Color:
-                rgba: (110/255, 110/255, 110/255, 1) if root.disabled else (250/255, 250/255, 250/255, 1)
+                rgba: app.theme.icon_rgba(root.colored, 'normal', root.state, root.disabled, True, app.theme.revision)
             Rectangle:
                 source: root.icon
                 pos: self.center_x - dp(root.icon_size / 2), self.center_y - dp(root.icon_size / 2)
                 size: dp(root.icon_size) if root.icon else 0, dp(root.icon_size) if root.icon else 0
             Color:
-                rgba: 52/255, 152/255, 219/255, 1
+                rgba: app.theme.accent
             Ellipse:
                 pos: self.center_x + dp(12), self.center_y + dp(10)
                 size: dp(10) if root.notify else 0, dp(10) if root.notify else 0
+
+# Square face shared by the main menu button and the items it opens.
+# The side matches the top bar's inner height, so the trigger stays in the bar.
+# A faint edge, not a solid frame: the screen-switch button uses the same
+# gray, and this is only enough to keep that overlap readable.
+<MenuButton@IconButton>:
+    size_hint: None, None
+    width: dp(app.theme.top_bar_height - app.theme.bar_padding * 2)
+    height: self.width
+    radius_dp: app.theme.top_bar_radius
+    canvas.after:
+        Color:
+            rgba: app.theme.bg[0], app.theme.bg[1], app.theme.bg[2], .28
+        Line:
+            width: dp(1)
+            rounded_rectangle: (self.x + dp(0.5), self.y + dp(0.5), max(0, self.width - dp(1)), max(0, self.height - dp(1)), max(0, (self.corner_radii[0] if self.corner_radii else dp(self.radius_dp)) - dp(0.5)), max(0, (self.corner_radii[1] if len(self.corner_radii) > 1 else dp(self.radius_dp)) - dp(0.5)), max(0, (self.corner_radii[2] if len(self.corner_radii) > 2 else dp(self.radius_dp)) - dp(0.5)), max(0, (self.corner_radii[3] if len(self.corner_radii) > 3 else dp(self.radius_dp)) - dp(0.5)))
 
 <TransparentButton>:
     height: '32dp'
@@ -118,6 +145,8 @@
     text: ''
     active: False
     size_hint_x: None
+    chrome: False
+    use_theme_text: False
     background_color: 0, 0, 0, 0
     color: 0, 0, 0, 0
     disabled_color: 0, 0, 0, 0
@@ -126,16 +155,16 @@
         halign: 'center'
         valign: 'middle'
         text_size: self.width, None
-        color: tuple(app.active_color) if (root.active and not root.disabled) else ((110/255, 110/255, 110/255, 1) if root.disabled else (250/255, 250/255, 250/255, 1))
+        color: tuple(app.theme.active_color) if (root.active and not root.disabled) else (app.theme.text_disabled if root.disabled else app.theme.text)
         canvas.before:
             Color:
-                rgba: tuple(app.active_color) if (root.active and not root.disabled) else ((110/255, 110/255, 110/255, 1) if root.disabled else (250/255, 250/255, 250/255, 1))
+                rgba: tuple(app.theme.active_color) if (root.active and not root.disabled) else (app.theme.text_disabled if root.disabled else app.theme.icon)
             Rectangle:
                 source: root.icon
                 pos: self.center_x - dp(root.icon_size / 2), self.center_y - dp(root.icon_size / 2)
                 size: dp(root.icon_size) if root.icon else 0, dp(root.icon_size) if root.icon else 0
             Color:
-                rgba: (0.86, 0.12, 0.12, 1) if root.recording else (0, 0, 0, 0)
+                rgba: app.theme.recording if root.recording else (0, 0, 0, 0)
             Ellipse:
                 pos: self.x + self.width / 2 + dp(root.icon_size / 2) - dp(7), self.y + self.height / 2 - dp(root.icon_size / 2)
                 size: dp(7) if root.recording else 0, dp(7) if root.recording else 0
@@ -147,6 +176,8 @@
     icon: ''
     active: True
     size_hint_x: None
+    chrome: False
+    use_theme_text: False
     background_color: 0, 0, 0, 0
     Label:
         halign: 'center'
@@ -154,15 +185,18 @@
         text_size: self.width, None
         canvas.before:
             Color:
-                rgba: (250/255, 250/255, 250/255, 1) if root.active and not root.disabled else (100/255, 100/255, 100/255, 1)
+                rgba: app.theme.icon if root.active and not root.disabled else app.theme.text_disabled
             Rectangle:
                 source: root.icon
                 pos: self.center_x - dp(root.icon_size / 2), self.center_y - dp(root.icon_size / 2)
                 size: dp(root.icon_size) if root.icon else 0, dp(root.icon_size) if root.icon else 0
 
 <GcodeViewerToolBarButton@TransparentButton>:
-    height: dp(48) if app.show_gcode_ctl_bar else 0
+    height: dp(36) if app.session.show_gcode_ctl_bar else 0
     size_hint_y: None
+
+<GcodeTransportButton@TransparentButton>:
+    width: dp(48)
 
 <GcodeViewerDisplayMenuButton>:
     icon: ''
@@ -175,7 +209,7 @@
     spacing: dp(8)
     canvas.before:
         Color:
-            rgba: (50/255, 164/255, 206/255, 0.45) if self.state == 'down' else (80/255, 80/255, 80/255, 1)
+            rgba: app.theme.accent if self.state == 'down' else (0, 0, 0, 0)
         Rectangle:
             pos: self.pos
             size: self.size
@@ -184,7 +218,7 @@
         width: dp(28)
         canvas:
             Color:
-                rgba: tuple(app.active_color) if (root.active and not root.disabled) else ((110/255, 110/255, 110/255, 1) if root.disabled else (250/255, 250/255, 250/255, 1))
+                rgba: tuple(app.theme.active_color) if (root.active and not root.disabled) else (app.theme.text_disabled if root.disabled else (app.theme.text_on_fill if root.state == 'down' else app.theme.icon))
             Rectangle:
                 source: root.icon
                 pos: self.center_x - dp(12), self.center_y - dp(12)
@@ -195,17 +229,18 @@
         valign: 'middle'
         text_size: self.size
         font_size: '14sp'
-        color: tuple(app.active_color) if (root.active and not root.disabled) else ((110/255, 110/255, 110/255, 1) if root.disabled else (250/255, 250/255, 250/255, 1))
+        color: tuple(app.theme.active_color) if (root.active and not root.disabled) else (app.theme.text_disabled if root.disabled else (app.theme.text_on_fill if root.state == 'down' else app.theme.text))
 
 
 <WiFiButton>:
     orientation: 'horizontal'
     size_hint_y: None
     height: '35dp'
-    color: 240/255, 240/255, 240/255, 1
+    chrome: False
+    color: app.theme.text
     canvas.before:
         Color:
-            rgba: 80/255, 80/255, 80/255, 1
+            rgba: app.theme.surface
         Rectangle:
             pos: self.pos
             size: self.size
@@ -214,7 +249,7 @@
         width: '30dp'
         canvas.before:
             Color:
-                rgba: root.color
+                rgba: app.theme.icon
             Rectangle:
                 source: 'data/connected.png'
                 pos: self.center_x - dp(24), self.center_y - dp(24)
@@ -230,7 +265,7 @@
         width: '30dp'
         canvas.before:
             Color:
-                rgba: root.color
+                rgba: app.theme.icon
             Rectangle:
                 source: 'data/encrypted.png'
                 pos: self.center_x - dp(16), self.center_y - dp(16)
@@ -240,7 +275,7 @@
         width: '40dp'
         canvas.before:
             Color:
-                rgba: root.color
+                rgba: app.theme.icon
             Rectangle:
                 source: 'data/WIFI.png'
                 pos: self.center_x - dp(16), self.center_y - dp(16)
@@ -250,26 +285,32 @@
     valign: 'center'
 
 <Row>:
+    font_name: app.theme.font_code_list
     markup: True
     text: root.highlighted_text or root.plain_text
     canvas.before:
         Color:
-            rgba: (80/255, 80/255, 80/255, 1) if self.selected else (50/255, 50/255, 50/255, 1)
+            rgba: app.theme.gcode_list_element_selected if self.selected else app.theme.gcode_list_element
         Rectangle:
             pos: self.pos
             size: self.size
-    text_size: self.size
+    size_hint_y: None
+    text_size: self.size if app.session and app.session.code_list_line_mode == 'shorten' else (self.width, None)
     halign: 'left'
-    shorten: True
+    valign: 'middle' if app.session and app.session.code_list_line_mode == 'shorten' else 'top'
+    shorten: True if app.session and app.session.code_list_line_mode == 'shorten' else False
     shorten_from: 'right'
+    height: dp(20)
 
 <GCodeRow>:
     orientation: 'horizontal'
+    size_hint_y: None
+    height: dp(20)
     spacing: dp(4)
     padding: dp(2), 0
     canvas.before:
         Color:
-            rgba: (80/255, 80/255, 80/255, 1) if self.selected else (50/255, 50/255, 50/255, 1)
+            rgba: app.theme.gcode_list_element_selected if self.selected else app.theme.gcode_list_element
         Rectangle:
             pos: self.pos
             size: self.size
@@ -277,6 +318,7 @@
         size_hint_x: None
         width: dp(72)
         text: str(int(root.line_no))
+        font_name: app.theme.font_code_list
         color: root.color
         halign: 'left'
         valign: 'middle'
@@ -287,13 +329,17 @@
         opacity: 1 if root.is_resume_line else 0
         source: 'data/open_iconic_UI/flag-8x.png'
     Label:
+        id: code_label
         text: root.highlighted_text or root.text
+        font_name: app.theme.font_code_list
         markup: True
         color: root.color
         halign: 'left'
-        valign: 'middle'
-        text_size: self.size
-        shorten: True
+        valign: 'middle' if app.session and app.session.code_list_line_mode == 'shorten' else 'top'
+        size_hint_y: None
+        height: dp(20) if app.session and app.session.code_list_line_mode == 'shorten' else self.texture_size[1]
+        text_size: self.size if app.session and app.session.code_list_line_mode == 'shorten' else (self.width, None)
+        shorten: True if app.session and app.session.code_list_line_mode == 'shorten' else False
         shorten_from: 'right'
 
 <GridBoxLayout@BoxLayout>:
@@ -301,26 +347,10 @@
     padding: '5dp'
 
 <RoundButton@Button>:
-    background_color: 0,0,0,0  # the last zero is the critical on, make invisible
-    canvas.before:
-        Color:
-            rgba: (88/255,88/255,88/255,1) if self.state=='normal' else (50/255,164/255,206/255,1)  # visual feedback of press
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(25),]
-
+    radius_dp: app.theme.pad_radius
 
 <SmallRoundButton@Button>:
-    background_color: 0,0,0,0  # the last zero is the critical on, make invisible
     height: '35dp'
-    canvas.before:
-        Color:
-            rgba: (88/255,88/255,88/255,1) if self.state=='normal' else (50/255,164/255,206/255,1)  # visual feedback of press
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(10),]
 
 <DropDownHint>:
     size_hint_y: None
@@ -329,7 +359,7 @@
     text_size: self.size
     valign: 'middle'
     halign: 'center'
-    color: 150/255, 150/255, 150/255, 1
+    color: app.theme.text_muted
 
 <StatusContent@BoxLayout>:
     size_hint_y: None
@@ -337,8 +367,8 @@
     orientation: 'horizontal'
     title: ''
     value: ''
-    color: 220 / 255, 220 / 255, 220 / 255, 1
-    default_color: 220 / 255, 220 / 255, 220 / 255, 1
+    color: app.theme.text
+    default_color: app.theme.text
     Label:
         height: '20dp'
         font_size: '13sp'
@@ -359,7 +389,7 @@
         width: '5dp'
 
 <JogSpeedDropDown>:
-    on_select: app.jog_speed_text = tr._('Jog Speed:') + args[1]
+    on_select: app.session.jog_speed_text = tr._('Jog Speed:') + args[1]
     Button:
         text: tr._('Match Feed')
         size_hint_y: None
@@ -413,12 +443,6 @@
             root.select(self.text)
 
 <XDropDown>:
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     DropDownHint:
         text: tr._('Set X Origin')
     Button:
@@ -426,27 +450,21 @@
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.controller.wcs_set(0, None, None, None)
+            widget_session(self).controller.wcs_set(0, None, None, None)
     Button:
         text: tr._('Set X')
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.coord_popup.setx_popup.open()
+            widget_session(self).coord_popup.setx_popup.open()
 
 <YDropDown>:
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     DropDownHint:
         text: tr._('Set Y Origin')
     Button:
@@ -454,28 +472,22 @@
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.controller.wcs_set(None, 0, None, None)
+            widget_session(self).controller.wcs_set(None, 0, None, None)
     Button:
         text: tr._('Set Y')
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.coord_popup.sety_popup.open()
+            widget_session(self).coord_popup.sety_popup.open()
 
 <ZDropDown>:
     status_max: status_max
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     DropDownHint:
         text: tr._('Set Z Origin')
     Button:
@@ -483,19 +495,19 @@
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.controller.wcs_set(None, None, 0, None)
+            widget_session(self).controller.wcs_set(None, None, 0, None)
     Button:
         text: tr._('Set Z')
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.coord_popup.setz_popup.open()
+            widget_session(self).coord_popup.setz_popup.open()
     DropDownHint:
         text: tr._('Auto Leveling')
     BoxLayout:
@@ -505,7 +517,7 @@
         padding: '0.5dp'
         canvas.before:
             Color:
-                rgba: 80/255, 80/255, 80/255, 1
+                rgba: app.theme.surface
             Rectangle:
                 pos: self.pos
                 size: self.size
@@ -513,7 +525,7 @@
             id: status_max
             title: tr._('max:')
             value: '0.000'
-            color: (231/255, 76/255, 60/255, 1) if self.value != '0.000' else self.default_color
+            color: app.theme.danger_text if self.value != '0.000' else self.default_color
     ToolTipButton:
         text: tr._('Clear')
         tooltip_txt: tr._('Clear any existing autolevel offsets. When autolevel offsets are enabled the Z axis dropdown will be blue')
@@ -522,7 +534,7 @@
         font_size: '20sp'
         on_release:
             root.select('Third Item')
-            app.root.controller.clearAutoLeveling()
+            widget_session(self).controller.clearAutoLeveling()
     BoxLayout:
         size_hint_y: None
         height: '48dp'
@@ -532,12 +544,6 @@
 
 
 <ADropDown>:
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     DropDownHint:
         text: tr._('Set A Origin')
     Button:
@@ -545,58 +551,52 @@
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.controller.wcs_set(None, None, None, 0)
+            widget_session(self).controller.wcs_set(None, None, None, 0)
     Button:
         text: tr._('Set A')
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.coord_popup.seta_popup.open()
+            widget_session(self).coord_popup.seta_popup.open()
     ToolTipButton:
         text: tr._('Shrink')
         tooltip_txt: tr._('Reset A Axis value to 0-360 while keeping the offset. Eg 374 becomes 14')
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.controller.shrinkA()
+            widget_session(self).controller.shrinkA()
     Button:
         text: tr._('Fast Move')
         size_hint_y: None
         height: '48dp'
         font_size: '20sp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         on_release:
             root.select('Third Item')
-            app.root.coord_popup.MoveA_popup.open()
+            widget_session(self).coord_popup.MoveA_popup.open()
 
 <CoordinateSystemDropDown>:
     set_wcs_dropdown: set_wcs_dropdown
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
-    disabled: app.state != 'Idle'
+    disabled: app.session.state != 'Idle'
     
     Button:
         id: set_rotation_popup_button
         text: tr._('Set Rotation')
         size_hint_y: None
         height: '40dp'
-        disabled: not (app.is_community_firmware and app.fw_version_digitized >= digitize_v("1.0.11"))
+        disabled: not (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("1.0.11"))
         on_release:
             root.select('Third Item')
-            app.root.set_rotation_popup.open()
+            widget_session(self).set_rotation_popup.open()
     
     Spinner:
         size_hint_y: None
@@ -605,7 +605,7 @@
         text: tr._('Activate WCS')
         values: 'G54', 'G55', 'G56', 'G57', 'G58', 'G59', 'G59.1', 'G59.2', 'G59.3'
         on_text:
-            if self.text != tr._("Activate WCS"): app.root.wcs_settings_popup.activate_wcs(self.text)
+            if self.text != tr._("Activate WCS"): widget_session(self).wcs_settings_popup.activate_wcs(self.text)
             if self.text != tr._("Activate WCS"): self.text = tr._('Activate WCS')
             root.select('Third Item')
     
@@ -615,19 +615,13 @@
         height: '40dp'
         on_release:
             root.select('Third Item')
-            app.root.wcs_settings_popup.open()
+            widget_session(self).wcs_settings_popup.open()
 
 <FeedDropDown>:
     scale_slider: scale_slider
     status_scale: status_scale
     status_target: status_target
-    disabled: app.state != 'Idle' and app.state != 'Run'
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
+    disabled: app.session.state != 'Idle' and app.session.state != 'Run'
     DropDownHint:
         text: tr._('Feed Status')
     BoxLayout:
@@ -637,7 +631,7 @@
         padding: '0.5dp'
         canvas.before:
             Color:
-                rgba: 80/255, 80/255, 80/255, 1
+                rgba: app.theme.surface
             Rectangle:
                 pos: self.pos
                 size: self.size
@@ -645,7 +639,7 @@
             id: status_scale
             title: tr._('Scale:')
             value: '100%'
-            color: (231/255, 76/255, 60/255, 1) if self.value != '100%' else self.default_color
+            color: app.theme.danger_text if self.value != '100%' else self.default_color
         StatusContent:
             id: status_target
             title: tr._('Target:')
@@ -661,7 +655,7 @@
         Slider:
             canvas.before:
                 Color:
-                    rgba: 80/255, 80/255, 80/255, 1
+                    rgba: app.theme.surface
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -673,7 +667,7 @@
             set_flag: False
             on_value:
                 if self.set_flag: self.set_flag = False
-                else: app.root.update_control('feedrate_scale', self.value)
+                else: widget_session(self).update_control('feedrate_scale', self.value)
     BoxLayout:
         orientation: 'horizontal'
         size_hint_y: None
@@ -704,13 +698,7 @@
     status_scale: status_scale
     status_target: status_target
     status_temp: status_temp
-    disabled: app.state != 'Idle' and app.state != 'Run'
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
+    disabled: app.session.state != 'Idle' and app.session.state != 'Run'
     DropDownHint:
         text: tr._('Spindle Status')
     BoxLayout:
@@ -720,7 +708,7 @@
         padding: '0.5dp'
         canvas.before:
             Color:
-                rgba: 80/255, 80/255, 80/255, 1
+                rgba: app.theme.surface
             Rectangle:
                 pos: self.pos
                 size: self.size
@@ -742,38 +730,38 @@
         padding: '0.5dp'
         size_hint_y: None
         height: '40dp'
-        disabled: app.model != 'C1'
+        disabled: app.session.model != 'C1'
         Switch:
             id: vacuum_switch
             canvas.before:
                 Color:
-                    rgba: 50/255, 50/255, 50/255, 1
+                    rgba: app.theme.surface_raised
                 Rectangle:
                     pos: self.pos
                     size: self.size
             set_flag: False
             on_active:
                 if self.set_flag: self.set_flag = False
-                else: app.root.update_control('vacuum_mode', self.active)
+                else: widget_session(self).update_control('vacuum_mode', self.active)
     DropDownHint:
         text: tr._(' Auto Ext. Out')
     BoxLayout:
         padding: '0.5dp'
         size_hint_y: None
         height: '40dp'
-        disabled: not (app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.2.0"))
+        disabled: not (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.2.0"))
         Switch:
             id: extout_switch
             canvas.before:
                 Color:
-                    rgba: 50/255, 50/255, 50/255, 1
+                    rgba: app.theme.surface_raised
                 Rectangle:
                     pos: self.pos
                     size: self.size
             set_flag: False
             on_active:
                 if self.set_flag: self.set_flag = False
-                else: app.root.update_control('extout_mode', self.active)
+                else: widget_session(self).update_control('extout_mode', self.active)
     DropDownHint:
         text: tr._('RPM Scaling')
     BoxLayout:
@@ -789,13 +777,13 @@
             set_flag: False
             canvas.before:
                 Color:
-                    rgba: 80/255, 80/255, 80/255, 1
+                    rgba: app.theme.surface
                 Rectangle:
                     pos: self.pos
                     size: self.size
             on_value:
                 if self.set_flag: self.set_flag = False
-                else: app.root.update_control('spindle_scale', self.value)
+                else: widget_session(self).update_control('spindle_scale', self.value)
     BoxLayout:
         orientation: 'horizontal'
         size_hint_y: None
@@ -824,23 +812,20 @@
     change_dropdown: change_dropdown
     status_tlo: status_tlo
     status_wpvoltage: status_wpvoltage
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
-    disabled: app.state != 'Idle'
+    status_comp_mode: status_comp_mode
+    status_tool_dia: status_tool_dia
+    status_tool_wear: status_tool_wear
+    disabled: app.session.state != 'Idle'
     DropDownHint:
         text: tr._('Tool Status')
     BoxLayout:
         orientation: 'vertical'
         size_hint_y: None
-        height: '40dp'
         padding: '0.5dp'
+        height: self.padding[1] + self.padding[3] + status_tlo.height + status_wpvoltage.height + status_comp_mode.height + status_tool_dia.height + status_tool_wear.height
         canvas.before:
             Color:
-                rgba: 80/255, 80/255, 80/255, 1
+                rgba: app.theme.surface
             Rectangle:
                 pos: self.pos
                 size: self.size
@@ -852,26 +837,45 @@
             id: status_wpvoltage
             title: tr._('Probe:  ')
             value: '0.00v'
-            disabled: app.model == 'CA1' or app.model == 'Z1'
+            height: 0 if app.session.model == 'Z1' or app.session.model == 'CA1' else dp(20)
+            opacity: 0 if app.session.model == 'Z1' or app.session.model == 'CA1' else 1
+        StatusContent:
+            id: status_comp_mode
+            title: tr._('Comp:  ')
+            value: tr._('None')
+            color: app.theme.active_color if self.value != tr._('None') else self.default_color
+        StatusContent:
+            id: status_tool_dia
+            title: tr._('Dia:  ')
+            value: '0.000'
+            height: 0 if status_comp_mode.value == tr._('None') else dp(20)
+            opacity: 0 if status_comp_mode.value == tr._('None') else 1
+        StatusContent:
+            id: status_tool_wear
+            title: tr._('Wear:  ')
+            value: '0.000'
+            height: 0 if status_comp_mode.value == tr._('None') else dp(20)
+            opacity: 0 if status_comp_mode.value == tr._('None') else 1
+
     DropDownHint:
         text: tr._('Laser Mode')
     BoxLayout:
         padding: '0.5dp'
         size_hint_y: None
         height: '40dp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         Switch:
             id: switch
             canvas.before:
                 Color:
-                    rgba: 50/255, 50/255, 50/255, 1
+                    rgba: app.theme.surface_raised
                 Rectangle:
                     pos: self.pos
                     size: self.size
             set_flag: False
             on_active:
                 if self.set_flag: self.set_flag = False
-                else: app.root.update_control('laser_mode', self.active)
+                else: widget_session(self).update_control('laser_mode', self.active)
     Spinner:
         size_hint_y: None
         height: '40dp'
@@ -879,9 +883,9 @@
         text: tr._('Change...')
         values: 'Probe', 'Tool: 1', 'Tool: 2', 'Tool: 3', 'Tool: 4', 'Tool: 5', 'Tool: 6', 'Custom'
         on_text:
-            if self.text == 'Custom': app.root.coord_popup.change_tool_popup.open()
-            if self.text == '3D Probe': app.root.controller.change_tool_command(PROBE_3D_TOOL_NUMBER)
-            elif self.text != tr._("Change..."): app.root.controller.change_tool_command(self.text[-1])
+            if self.text == 'Custom': widget_session(self).coord_popup.change_tool_popup.open()
+            if self.text == '3D Probe': widget_session(self).controller.change_tool_command(PROBE_3D_TOOL_NUMBER)
+            elif self.text != tr._("Change..."): widget_session(self).controller.change_tool_command(self.text[-1])
             if self.text != tr._("Change..."): self.text = tr._('Change...')
             root.select('Third Item')
     Button:
@@ -890,23 +894,23 @@
         height: '40dp'
         on_release:
             root.select('Third Item')
-            app.root.controller.calibrateToolCommand()
+            widget_session(self).controller.calibrateToolCommand()
     Button:
         text: tr._('Adv Calibrate')
         size_hint_y: None
         height: '40dp'
-        disabled: not app.is_community_firmware
+        disabled: not app.session.is_community_firmware
         on_release:
             root.select('Third Item')
-            app.root.open_adv_calibrate_popup()
+            widget_session(self).open_adv_calibrate_popup()
     Button:
         text: tr._('Drop')
         size_hint_y: None
-        height: '40dp' if app.has_atc else '0dp'
-        opacity: 1 if app.has_atc else 0
+        height: '40dp' if app.session.has_atc else '0dp'
+        opacity: 1 if app.session.has_atc else 0
         on_release:
             root.select('Third Item')
-            app.root.controller.dropToolCommand()
+            widget_session(self).controller.dropToolCommand()
     Spinner:
         size_hint_y: None
         height: '40dp'
@@ -914,39 +918,41 @@
         text: tr._('Set...')
         values: 'Empty', 'Probe', 'Tool: 1', 'Tool: 2', 'Tool: 3', 'Tool: 4', 'Tool: 5', 'Tool: 6', 'Custom'
         on_text:
-            if self.text == 'Custom': app.root.coord_popup.settool_popup.open()
-            if self.text == '3D Probe': app.root.controller.set_tool_command(PROBE_3D_TOOL_NUMBER)
-            elif self.text != tr._("Set..."): app.root.controller.set_tool_command(self.text[-1])
+            if self.text == 'Custom': widget_session(self).coord_popup.settool_popup.open()
+            if self.text == '3D Probe': widget_session(self).controller.set_tool_command(PROBE_3D_TOOL_NUMBER)
+            elif self.text != tr._("Set..."): widget_session(self).controller.set_tool_command(self.text[-1])
             if self.text != tr._("Set..."): self.text = tr._('Set...')
             root.select('Third Item')
     Button:
         text: tr._('Clamp')
         size_hint_y: None
-        height: '40dp' if app.has_atc else '0dp'
-        opacity: 1 if app.has_atc else 0
+        height: '40dp' if app.session.has_atc else '0dp'
+        opacity: 1 if app.session.has_atc else 0
         on_release:
             root.select('Third Item')
-            app.root.controller.clampToolCommand()
+            widget_session(self).controller.clampToolCommand()
     Button:
         text: tr._('Unclamp')
         size_hint_y: None
-        height: '40dp' if app.has_atc else '0dp'
-        opacity: 1 if app.has_atc else 0
+        height: '40dp' if app.session.has_atc else '0dp'
+        opacity: 1 if app.session.has_atc else 0
         on_release:
             root.select('Third Item')
-            app.root.controller.unclampToolCommand()
+            widget_session(self).controller.unclampToolCommand()
+    Button:
+        text: tr._('Cutter Comp')
+        size_hint_y: None
+        height: '40dp'
+        disabled: not (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.4.0"))
+        on_release:
+            root.select('Third Item')
+            widget_session(self).open_tool_comp_popup()
 
 <LaserDropDown>:
     switch: switch
     status_scale: status_scale
     test_switch: test_switch
     scale_slider: scale_slider
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     DropDownHint:
         text: tr._('Laser Status')
     BoxLayout:
@@ -956,7 +962,7 @@
         padding: '0.5dp'
         canvas.before:
             Color:
-                rgba: 80/255, 80/255, 80/255, 1
+                rgba: app.theme.surface
             Rectangle:
                 pos: self.pos
                 size: self.size
@@ -970,19 +976,19 @@
         padding: '0.5dp'
         size_hint_y: None
         height: '40dp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         Switch:
             id: switch
             canvas.before:
                 Color:
-                    rgba: 50/255, 50/255, 50/255, 1
+                    rgba: app.theme.surface_raised
                 Rectangle:
                     pos: self.pos
                     size: self.size
             set_flag: False
             on_active:
                 if self.set_flag: self.set_flag = False
-                else: app.root.update_control('laser_mode', self.active)
+                else: widget_session(self).update_control('laser_mode', self.active)
     BoxLayout:
         id: laser_control
         orientation: 'vertical'
@@ -994,19 +1000,19 @@
             padding: '0.5dp'
             size_hint_y: None
             height: '40dp'
-            disabled: (not app.lasering) or (app.state != 'Idle')
+            disabled: (not app.session.lasering) or (app.session.state != 'Idle')
             Switch:
                 id: test_switch
                 canvas.before:
                     Color:
-                        rgba: 50/255, 50/255, 50/255, 1
+                        rgba: app.theme.surface_raised
                     Rectangle:
                         pos: self.pos
                         size: self.size
                 set_flag: False
                 on_active:
                     if self.set_flag: self.set_flag = False
-                    else: app.root.update_control('laser_test', self.active)
+                    else: widget_session(self).update_control('laser_test', self.active)
         DropDownHint:
             text: tr._('Power Scaling')
         BoxLayout:
@@ -1014,12 +1020,12 @@
             size_hint_y: None
             height: '40dp'
             padding: '0.5dp'
-            disabled: (not app.lasering) or (app.state != 'Idle' and app.state != 'Run')
+            disabled: (not app.session.lasering) or (app.session.state != 'Idle' and app.session.state != 'Run')
             Slider:
                 id: scale_slider
                 canvas.before:
                     Color:
-                        rgba: 80/255, 80/255, 80/255, 1
+                        rgba: app.theme.surface
                     Rectangle:
                         pos: self.pos
                         size: self.size
@@ -1030,12 +1036,12 @@
                 set_flag: False
                 on_value:
                     if self.set_flag: self.set_flag = False
-                    else: app.root.update_control('laser_scale', self.value)
+                    else: widget_session(self).update_control('laser_scale', self.value)
         BoxLayout:
             orientation: 'horizontal'
             size_hint_y: None
             height: '40dp'
-            disabled: (not app.lasering) or (app.state != 'Idle' and app.state != 'Run')
+            disabled: (not app.session.lasering) or (app.session.state != 'Idle' and app.session.state != 'Run')
             Button:
                 text: '-'
                 font_size: '25sp'
@@ -1051,135 +1057,111 @@
             size_hint_y: None
             height: '40dp'
             font_size: '20sp'
-            disabled: (not app.lasering) or (app.state != 'Idle' and app.state != 'Run')
+            disabled: (not app.session.lasering) or (app.session.state != 'Idle' and app.session.state != 'Run')
             on_release:
                 root.scale_slider.value = 100
                 root.select('Third Item')
 
 <FuncDropDown>:
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
-    IconButton:
+    pad_menu: False
+    menu_fill: False
+    MenuButton:
         icon: 'data/file.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
-        height: '40dp'
         tooltip_txt: tr._('Run File View')
         on_release:
-            app.root.content.transition.direction = 'right'
-            app.root.content.current = 'File'
+            widget_session(self).content.transition.direction = 'right'
+            widget_session(self).content.current = 'File'
             root.select('')
-    IconButton:
+    MenuButton:
         icon: 'data/move.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
         tooltip_txt: tr._('Manual Move View')
-        height: '50dp'
         on_release:
-            app.root.content.transition.direction = 'left'
-            app.root.content.current = 'Control'
+            widget_session(self).content.transition.direction = 'left'
+            widget_session(self).content.current = 'Control'
             root.select('')
-    IconButton:
+    MenuButton:
         icon: 'data/diagnose.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
-        disabled: app.state == 'N/A'
-        height: '50dp'
+        disabled: app.session.state == 'N/A'
         tooltip_txt: tr._('Diagnostics Menu')
         on_release:
             root.select('')
-            app.root.diagnose_popup.open()
-    IconButton:
+            widget_session(self).diagnose_popup.open()
+    MenuButton:
         icon: 'data/WIFI.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
-        height: '50dp'
-        disabled: app.state != 'Idle'
+        disabled: app.session.state != 'Idle'
         tooltip_txt: tr._('Wifi Setup')
         on_release:
-            app.root.startLoadWiFi(self)
-    IconButton:
+            widget_session(self).startLoadWiFi(self)
+    MenuButton:
+        id: pair_probe
         icon: 'data/pairing.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
-        height: '50dp' if app.model == 'C1' else '0dp'
-        opacity: 1 if app.model == 'C1' else 0
-        disabled: app.state != 'Idle'
+        height: self.width if app.session.model == 'C1' else 0
+        opacity: 1 if app.session.model == 'C1' else 0
+        disabled: app.session.state != 'Idle'
         tooltip_txt: tr._('Pair Probe')
         on_release:
-            app.root.pairing_popup.pairing_note = ''
-            app.root.pairing_popup.open()
-    IconButton:
+            widget_session(self).pairing_popup.pairing_note = ''
+            widget_session(self).pairing_popup.open()
+    MenuButton:
         icon: 'data/upgrade.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
         tooltip_txt: tr._('Update Firmware/Controller')
-        notify: app.fw_has_update or app.ctl_has_update
-        height: '50dp'
+        notify: app.session.fw_has_update or app.ctl_has_update
         on_release:
             root.select('')
-            app.root.open_update_popup()
-    IconButton:
+            widget_session(self).open_update_popup()
+    MenuButton:
         icon: 'data/language.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
-        height: '50dp'
         tooltip_txt: tr._('Language Selection')
         on_release:
             root.select('')
-            app.root.language_popup.open()
-    IconButton:
+            widget_session(self).language_popup.open()
+    MenuButton:
         icon: 'data/configure.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
-        height: '50dp'
         tooltip_txt: tr._('Settings')
         on_release:
             root.select('')
-            app.root.config_popup.open()
-    IconButton:
+            widget_session(self).config_popup.open()
+    MenuButton:
         icon: 'data/open_iconic_UI/oi--bug.png'
         icon_size: 24
         tooltip_image: 'data/open_iconic_UI/oi--bug.png'
         tooltip_image_size: [100,100]
         tooltip_txt: tr._('Send Bug Report')
         small_icon: True
-        size_hint_y: None
-        height: '50dp'
         on_release:
             root.select('')
-            app.root.send_bug_report()
-    IconButton:
+            widget_session(self).send_bug_report()
+    MenuButton:
         icon: 'addons/probing/data/probe.png'
         icon_size: 35
         small_icon: True
-        size_hint_y: None
-        disabled: not app.is_community_firmware or app.state != 'Idle'
-        height: '50dp'
+        disabled: not app.session.is_community_firmware or app.session.state != 'Idle'
         on_release:
             root.select('')
-            app.root.open_probing_popup()
-    IconButton:
+            widget_session(self).open_probing_popup()
+    MenuButton:
         icon: 'data/open_iconic_UI/oi--question-mark.png'
         icon_size: 24
         small_icon: True
-        size_hint_y: None
-        height: '50dp'
         tooltip_txt: tr._('Help')
         on_release:
-            app.root.open_help_menu(self)
+            widget_session(self).open_help_menu(self)
 
 <StatusDropDown>:
     btn_connect_usb: btn_connect_usb
@@ -1187,20 +1169,14 @@
     btn_connect_network: btn_connect_network
     btn_unlock: btn_unlock
     btn_disconnect: btn_disconnect
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     Button:
         id: btn_reconnect_wifi
         text: tr._('Reconnect')
         size_hint_y: None
         height: '40dp'
-        disabled: app.state != 'N/A'
+        disabled: app.session.state != 'N/A'
         on_release:
-            app.root.reconnect_last_connection(quiet=False, for_app_launch=False)
+            widget_session(self).reconnect_last_connection(quiet=False, for_app_launch=False)
             root.select('')
 
     Button:
@@ -1209,21 +1185,21 @@
         height: '40dp'
         text: tr._('Scan Wi-Fi...')
         on_release:
-            app.root.open_wifi_conn_drop_down(self)
+            widget_session(self).open_wifi_conn_drop_down(self)
     Button:
         id: btn_connect_network
         size_hint_y: None
         height: '40dp'
         text: tr._('Network...')
         on_release:
-            app.root.manually_input_ip()
+            widget_session(self).manually_input_ip()
     Button:
         id: btn_connect_usb
         size_hint_y: None
         height: '40dp'
         text: tr._(' USB...')
         on_release:
-            app.root.open_comports_drop_down(self)
+            widget_session(self).open_comports_drop_down(self)
     Button:
         id: btn_unlock
         text: 'Unlock'
@@ -1232,10 +1208,10 @@
         disabled: True
         on_release:
             if self.text == 'Unlock':\
-            app.root.controller.unlock();\
+            widget_session(self).controller.unlock();\
             root.select('')
             else:\
-            app.root.controller.reset();\
+            widget_session(self).controller.reset();\
             root.select('')
     Button:
         id: btn_disconnect
@@ -1244,7 +1220,7 @@
         height: '40dp'
         disabled: True
         on_release:
-            app.root.close()
+            widget_session(self).close()
             root.select('')
 
 <ComPortsDropDown>:
@@ -1252,52 +1228,46 @@
 <GcodeViewerDisplayDropDown>:
     auto_width: False
     width: dp(220)
-    canvas.before:
-        Color:
-            rgba: 60/255, 60/255, 60/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
     GcodeViewerDisplayMenuButton:
         icon: 'data/GcodeViewer/grid.png'
         text: tr._('Grid')
         active: root.show_grid
-        disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+        disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
         on_release:
             root.show_grid = not root.show_grid
-            app.root.gcode_viewer.set_grid_visible(root.show_grid)
+            widget_session(self).gcode_viewer.set_grid_visible(root.show_grid)
     GcodeViewerDisplayMenuButton:
         icon: 'data/GcodeViewer/ortho.png'
         text: tr._('Ortho')
         active: root.ortho_projection
-        disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+        disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
         on_release:
             root.ortho_projection = not root.ortho_projection
-            app.root.gcode_viewer.set_ortho_projection(root.ortho_projection)
+            widget_session(self).gcode_viewer.set_ortho_projection(root.ortho_projection)
     GcodeViewerDisplayMenuButton:
         icon: 'data/GcodeViewer/ghost.png'
         text: tr._('Ghost')
         active: root.show_ghost
-        disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+        disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
         on_release:
             root.show_ghost = not root.show_ghost
-            app.root.gcode_viewer.set_path_ghosted(root.show_ghost)
+            widget_session(self).gcode_viewer.set_path_ghosted(root.show_ghost)
     GcodeViewerDisplayMenuButton:
         icon: 'data/GcodeViewer/stock.png'
         text: tr._('Stock...')
         active: root.show_stock
-        disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+        disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
         on_release:
             root.dismiss()
-            app.root.open_stock_settings_popup()
+            widget_session(self).open_stock_settings_popup()
     GcodeViewerDisplayMenuButton:
         icon: 'data/GcodeViewer/bed.png'
         text: tr._('Bed...')
         active: root.show_bed
-        disabled: (app.selected_remote_filename == '' and app.selected_local_filename == '') or app.state == 'N/A' or app.model not in ['C1', 'CA1', 'Z1']
+        disabled: (app.session.selected_remote_filename == '' and app.session.selected_local_filename == '') or app.session.state == 'N/A' or app.session.model not in ['C1', 'CA1', 'Z1']
         on_release:
             root.dismiss()
-            app.root.open_bed_settings_popup()
+            widget_session(self).open_bed_settings_popup()
 
 <OperationDropDown>:
     Button:
@@ -1326,6 +1296,7 @@
             root.select('')
 
 <ScrollingLabel>:
+    font_name: app.theme.font_default
     do_scroll_x: True
     do_scroll_y: False
     bar_width: 0
@@ -1339,6 +1310,7 @@
             size_hint_x: None
             width: self.texture_size[0]
             text: root.text
+            font_name: root.font_name
             font_size: root.effective_font_size
             color: root.color
 
@@ -1347,16 +1319,12 @@
     size_hint_x: 1
     size_hint_max_x: '100dp'
     size_hint_min: '90dp', None
+    radius_dp: app.theme.top_bar_radius
     scale: 100
     padding: '3dp'
     active: False
-    canvas.before:
-        Color:
-            rgba: 80/255, 80/255, 80/255, 1
-        Rectangle:
-            pos: self.pos
-            size: self.size
-    color: 225/255, 225/255, 225/255, 1
+    use_theme_text: False
+    color: app.theme.icon
     data_text: ''
     data_icon: ''
 
@@ -1366,24 +1334,27 @@
     Label:
         canvas.before:
             Color:
-                rgba: tuple(app.active_color) if (root.active and not root.disabled) else root.color
+                rgba: app.theme.button_text('normal', root.state, root.disabled, True, app.theme.revision) if root.state == 'down' else (tuple(app.theme.active_color) if (root.active and not root.disabled) else root.color)
             Rectangle:
                 source: root.data_icon
                 pos: self.center_x - dp(10), self.center_y - dp(14)
                 size: dp(28) if root.data_icon else 0, dp(28) if root.data_icon else 0
         text: root.data_text if root.data_text else ''
         size_hint_x: 0.22
+        font_name: app.theme.font_top_bar
         font_size: '23sp'
-        color: tuple(app.active_color) if root.active else root.color
+        color: app.theme.button_text('normal', root.state, root.disabled, True, app.theme.revision) if root.state == 'down' else (tuple(app.theme.active_color) if root.active else root.color)
     BoxLayout:
         orientation: 'vertical'
         ScrollingLabel:
             text: root.main_text
+            font_name: app.theme.font_top_bar
             font_size: '18sp'
-            color: tuple(app.active_color) if root.scale != 100 else (225/255, 225/255, 225/255, 1)
+            color: app.theme.button_text('normal', root.state, root.disabled, True, app.theme.revision) if root.state == 'down' else (tuple(app.theme.active_color) if root.scale != 100 else app.theme.text)
         Label:
             text: root.minr_text
-            color: 160/255, 160/255, 160/255, 1
+            color: app.theme.button_text('normal', root.state, root.disabled, True, app.theme.revision) if root.state == 'down' else app.theme.text_muted
+            font_name: app.theme.font_top_bar
             font_size: '11sp'
             text_size: self.size
             halign: "right"
@@ -1412,13 +1383,14 @@
             Label:
         BoxLayout:
             size_hint_y: 0.4
+            spacing: dp(app.theme.spacing)
             Button:
                 text: tr._('Cancel')
                 on_release: root.dismiss()
             Button:
                 text: tr._('Ok')
                 on_release:
-                    app.root.change_language(sp_language.text)
+                    widget_session(self).change_language(sp_language.text)
 
 
 <InputPopup>:
@@ -1450,6 +1422,7 @@
             Label:
         BoxLayout:
             size_hint_y: 0.4
+            spacing: dp(app.theme.spacing)
             Button:
                 text: tr._('Cancel')
                 on_release: root.dismiss()
@@ -1508,6 +1481,7 @@
             Label:
         BoxLayout:
             size_hint_y: 0.4
+            spacing: dp(app.theme.spacing)
             Button:
                 text: tr._('Cancel')
                 on_release: root.dismiss()
@@ -1542,7 +1516,7 @@
             do_scroll_x: False
             bar_width: '10dp'
             scroll_type: ['bars', 'content']
-            bar_inactive_color: 0.5, 0.5, 0.5, 0.5
+            bar_inactive_color: app.theme.scroll_bar_inactive
             Label:
                 id: lb_content
                 size_hint_y: None
@@ -1555,6 +1529,7 @@
         BoxLayout:
             size_hint_y: None
             height: '48dp'
+            spacing: dp(app.theme.spacing)
             Button:
                 text: tr._('Cancel')
                 on_release:
@@ -1601,7 +1576,8 @@
             spacing: dp(8)
             Button:
                 id: estimate
-                size_hint_x: 0 if root.missed else 1
+                size_hint_x: None if root.missed else 1
+                width: 0 if root.missed else dp(100)
                 opacity: 0 if root.missed else 1
                 text: tr._('Use estimate')
                 disabled: not root.has_estimate
@@ -1667,6 +1643,7 @@
             text_size: self.size
         BoxLayout:
             size_hint_y: 0.4
+            spacing: dp(app.theme.spacing)
             Button:
                 text: tr._('Cancel')
                 on_release:
@@ -1708,21 +1685,22 @@
             text_size: self.size
         BoxLayout:
             size_hint_y: 0.4
+            spacing: dp(app.theme.spacing)
             Button:
                 text: tr._('Cancel')
                 on_release:
                     root.dismiss()
             Button:
                 text: tr._('Change to 3D probe')
-                disabled: not app.is_community_firmware
+                disabled: not app.session.is_community_firmware
                 on_release:
                     root.dismiss()
-                    app.root.controller.change_tool_command(PROBE_3D_TOOL_NUMBER)
+                    widget_session(self).controller.change_tool_command(PROBE_3D_TOOL_NUMBER)
             Button:
                 text: tr._('Change to stock Makera probe')
                 on_release:
                     root.dismiss()
-                    app.root.controller.change_tool_command(ZPROBE_TOOL_NUMBER)
+                    widget_session(self).controller.change_tool_command(ZPROBE_TOOL_NUMBER)
 
 <MessagePopup>:
     btn_ok: btn_ok
@@ -1870,49 +1848,49 @@
                         group: 'anchor'
                         active: True
                         on_press: root.update_offsets()
-                        disabled: app.has_4axis
+                        disabled: app.session.has_4axis
                     MCQLabel:
                         on_press: 
                             cbx_anchor1._do_press()
                             root.update_offsets()
                         text: tr._('Anchor1')
-                        disabled: app.has_4axis
+                        disabled: app.session.has_4axis
                     MCQCheckBox:
                         id: cbx_anchor2
                         group: 'anchor'
                         active: False
                         on_press: root.update_offsets()
-                        disabled: app.has_4axis or not app.has_anchor2
+                        disabled: app.session.has_4axis or not app.session.has_anchor2
                     MCQLabel:
                         on_press: 
                             cbx_anchor2._do_press()
                             root.update_offsets()
                         text: tr._('Anchor2')
-                        disabled: app.has_4axis or not app.has_anchor2
+                        disabled: app.session.has_4axis or not app.session.has_anchor2
                     MCQCheckBox:
                         id: cbx_4axis_origin
                         group: 'anchor'
                         active: False
                         on_press: root.update_offsets()
-                        disabled: not app.has_4axis
+                        disabled: not app.session.has_4axis
                     MCQLabel:
                         on_press: 
                             cbx_4axis_origin._do_press()
                             root.update_offsets()
                         text: tr._('4Axis Origin')
-                        disabled: not app.has_4axis
+                        disabled: not app.session.has_4axis
                     MCQCheckBox:
                         id: cbx_current_position
                         group: 'anchor'
                         active: False
                         on_press: root.update_offsets()
-                        disabled: app.has_4axis
+                        disabled: app.session.has_4axis
                     MCQLabel:
                         on_press: 
                             cbx_current_position._do_press()
                             root.update_offsets()
                         text: tr._('Current Pos')
-                        disabled: app.has_4axis
+                        disabled: app.session.has_4axis
                     # Label:
 
                 BoxLayout:
@@ -1951,7 +1929,7 @@
                         valign: "middle"
                         text_size: self.size
                         text: tr._('Note: Work origin will be set immediately when clicking OK.')
-                        color: 52/255, 152/255, 219/255, 1
+                        color: app.theme.map_origin
 
                 BoxLayout:
                     spacing: '5dp'
@@ -2012,7 +1990,7 @@
                         halign: "left"
                         valign: "middle"
                         text_size: self.size
-                        color: 52/255, 152/255, 219/255, 1
+                        color: app.theme.map_origin
                 BoxLayout:
                     spacing: '5dp'
                     size_hint_y: None
@@ -2040,7 +2018,7 @@
         Label:
             canvas.before:
                 Color:
-                    rgba: 45/255, 45/255, 45/255, 1
+                    rgba: app.theme.panel
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -2124,7 +2102,7 @@
         Label:
             canvas.before:
                 Color:
-                    rgba: 45/255, 45/255, 45/255, 1
+                    rgba: app.theme.panel
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -2175,7 +2153,7 @@
                 halign: "left"
                 valign: "middle"
                 text_size: self.size
-                color: 52/255, 152/255, 219/255, 1
+                color: app.theme.map_origin
         BoxLayout:
             spacing: '5dp'
             size_hint_y: None
@@ -2200,7 +2178,7 @@
         Label:
             canvas.before:
                 Color:
-                    rgba: 45/255, 45/255, 45/255, 1
+                    rgba: app.theme.panel
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -2226,7 +2204,7 @@
                 disabled: root.pairing
                 on_release:
                     root.start_pairing()
-                    app.root.controller.pairWP()
+                    widget_session(self).controller.pairWP()
             Label:
         BoxLayout:
             id: empty
@@ -2235,7 +2213,7 @@
                 halign: "center"
                 valign: "middle"
                 text_size: self.size
-                color: 52/255, 152/255, 219/255, 1
+                color: app.theme.map_origin
         BoxLayout:
             spacing: '5dp'
             size_hint_y: None
@@ -2265,7 +2243,7 @@
         Label:
             canvas.before:
                 Color:
-                    rgba: 45/255, 45/255, 45/255, 1
+                    rgba: app.theme.panel
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -2445,7 +2423,7 @@
         id: switch
         on_active:
             if root.set_flag: root.set_flag = False
-            else: app.root.update_control(root.control_name, self.active)
+            else: widget_session(self).update_control(root.control_name, self.active)
     Label:
         text: root.label
 
@@ -2468,7 +2446,7 @@
             step: root.step
             on_value:
                 if root.set_flag: root.set_flag = False
-                else: app.root.update_control(root.control_name, self.value)
+                else: widget_session(self).update_control(root.control_name, self.value)
     BoxLayout:
         padding: dp(10), 0, dp(10), 0
         size_hint_y: 1.5
@@ -2493,7 +2471,7 @@
     Widget:
         canvas.before:
             Color:
-                rgba: (116/255, 247/255, 75/255, 1) if root.state else (80/255, 80/255, 80/255, 1)
+                rgba: app.theme.toggle_on if root.state else app.theme.toggle_off
             Rectangle:
                 pos: self.x + self.width - dp(20), self.y + self.height / 2 - dp(8)
                 size: dp(15), dp(15)
@@ -2562,7 +2540,7 @@
                     text: tr._('Spindle Fan')
                 Label:
                     id: sw_vacuum
-                    text: tr._('Vacuum') if app.model == 'C1' else tr._('PowerFan')
+                    text: tr._('Vacuum') if app.session.model == 'C1' else tr._('PowerFan')
                 SwitchBox:
                     id: sw_laser
                     label: tr._('Engraving Laser')
@@ -2575,13 +2553,13 @@
                     id: sw_air
                     label: tr._('Air Assist')
                     control_name: 'air_switch'
-                    disabled: app.model != 'C1'
+                    disabled: app.session.model != 'C1'
             BoxLayout:
                 orientation: 'vertical'
                 size_hint_x: 1.5
                 SliderBox:
                     id: sl_spindle
-                    max: 15000 if app.model == 'C1' else 13000
+                    max: 15000 if app.session.model == 'C1' else 13000
                     step: 100
                     control_name: 'spindle_slider'
                 SliderBox:
@@ -2599,11 +2577,11 @@
                     control_name: 'laser_slider'
                 SwitchBox:
                     id: sw_tool_sensor_pwr
-                    label: tr._('ToolSensorPWR') if app.model == 'C1' else tr._('Probe Laser')
+                    label: tr._('ToolSensorPWR') if app.session.model == 'C1' else tr._('Probe Laser')
                     control_name: 'tool_sensor_switch'
                 SwitchBox:
                     id: sw_wp_charge_pwr
-                    label: tr._('WPChargePWR') if app.model == 'C1' else tr._('Beep')
+                    label: tr._('WPChargePWR') if app.session.model == 'C1' else tr._('Beep')
                     control_name: 'wp_charge_switch'
             BoxLayout:
                 orientation: 'vertical'
@@ -2616,14 +2594,14 @@
                 StateBox:
                     id: st_atc_home
                     label: tr._('ATC Limit')
-                    disabled: not app.has_atc
+                    disabled: not app.session.has_atc
                 StateBox:
                     id: st_probe
                     label: tr._('Probe')
                 StateBox:
                     id: st_tool_sensor
                     label: tr._('Tool Sensor')
-                    disabled: not app.has_atc
+                    disabled: not app.session.has_atc
                 StateBox:
                     id: st_e_stop
                     label: tr._('E-Stop')
@@ -2690,7 +2668,7 @@
                 text: tr._("Apply")
                 disabled: True
                 on_release:
-                    app.root.config_popup._apply_changes()
+                    widget_session(self).config_popup._apply_changes()
         BoxLayout:
             size_hint_y: None
             height: '5dp'
@@ -2700,10 +2678,47 @@
                 root.dismiss()
 
 <SplitterStrip>:
-    background_down: 'data/splitter-strip.png'
-    background_normal: 'data/splitter-strip.png'
+    chrome: False
+    use_theme_text: False
+    background_normal: ''
+    background_down: ''
+    background_disabled_normal: ''
+    background_disabled_down: ''
+    canvas.before:
+        Color:
+            rgba: app.theme.border
+        Rectangle:
+            pos: self.pos
+            size: self.size
 
-<Makera>:
+# Drop the full-width pane divider. Only a short handle stays visible.
+<-MdiSplitterStrip@SplitterStrip>:
+    chrome: False
+    use_theme_text: False
+    background_normal: ''
+    background_down: ''
+    background_disabled_normal: ''
+    background_disabled_down: ''
+    canvas.after:
+        Color:
+            rgba: app.theme.control
+        RoundedRectangle:
+            pos: self.center_x - dp(16), self.center_y - dp(1.5)
+            size: dp(32), dp(3)
+            radius: [dp(1.5),]
+
+# strip_cls has to be set before the child is added, or Kivy keeps the default strip.
+<MdiSplitter@Splitter>:
+    strip_cls: Factory.MdiSplitterStrip
+
+# The right corners stay square so the send button continues the field.
+# No outline: the generic field rule would otherwise draw one on focus,
+# and that stroke sits a pixel outside the button.
+<MDITextInput>:
+    show_field_edge: False
+    field_radii: app.theme.radius_m, 0, 0, app.theme.radius_m
+
+<MachineSession>:
     gcode_rv: gcode_rv
     gcode_page_bar: gcode_page_bar
     manual_rv: manual_rv
@@ -2730,6 +2745,7 @@
     gcode_viewer_container: gcode_viewer_container
     gcode_play_slider: gcode_play_slider
     sim_stats_hud: sim_stats_hud
+    graph_chart: graph_chart
 
     BoxLayout:
         padding: [app.safe_area_padding[0] + dp(5), app.safe_area_padding[1] + dp(5), app.safe_area_padding[2] + dp(5), app.safe_area_padding[3] + dp(5)]
@@ -2738,27 +2754,21 @@
 
         canvas.before:
             Color:
-                rgba: (30/255, 30/255, 30/255, 1)
+                rgba: app.theme.bg
             Rectangle:
                 pos: self.pos
                 size: self.size
 
         TopBar:
-            padding: '3dp'
-            spacing: '3dp'
-            height: '50dp'
+            padding: dp(app.theme.bar_padding)
+            spacing: dp(app.theme.spacing)
+            height: dp(app.theme.top_bar_height)
             size_hint_y: None
             orientation: 'horizontal'
-            canvas.before:
-                Color:
-                    rgba: 100/255.0, 100/255.0, 100/255.0, 1
-                Line:
-                    width: 1
-                    rectangle: self.x, self.y, self.width, self.height
 
             TopDataView:
                 id: status_data_view
-                color: 155/255, 155/255, 155/255, 1
+                color: app.theme.text_muted
                 data_icon: 'data/status.png'
                 main_text: "N/A"
                 minr_text: tr._("disconnect")
@@ -2771,38 +2781,38 @@
 
             TopDataView:
                 id: x_data_view
-                color: 231/255, 76/255, 60/255, 1
+                color: app.theme.axis_x
                 data_text: 'X'
                 main_text: "{:.3f}".format(1.0)
                 minr_text: "{:.3f}".format(2.0)
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release: root.x_drop_down.open(self)
 
             TopDataView:
                 id: y_data_view
-                color: 34/255, 153/255, 84/255, 1
+                color: app.theme.axis_y
                 data_text: 'Y'
                 main_text: "{:.3f}".format(1.0)
                 minr_text: "{:.3f}".format(2.0)
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release: root.y_drop_down.open(self)
 
             TopDataView:
                 id: z_data_view
-                color: 52/255, 152/255, 219/255, 1
+                color: app.theme.axis_z
                 data_text: 'Z'
                 main_text: "{:.3f}".format(1.0)
                 minr_text: "{:.3f}".format(2.0)
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release: root.z_drop_down.open(self)
 
             TopDataView:
                 id: a_data_view
-                color: 247/255, 220/255, 111/255, 1
+                color: app.theme.axis_a
                 data_text: 'A'
                 main_text: "{:.3f}".format(1.0)
                 minr_text: "{:.3f}".format(2.0)
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release: root.a_drop_down.open(self)
             TopDataView:
                 id: coord_system_data_view
@@ -2810,7 +2820,7 @@
                 tooltip_txt: tr._('Coordinate System')
                 main_text: "G54"
                 minr_text: "0.000°"
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release:
                     root.coordinate_system_drop_down.update_ui()
                     root.coordinate_system_drop_down.open(self)
@@ -2825,7 +2835,7 @@
                 tooltip_txt: tr._('Feed Rate Override')
                 main_text: "1000"
                 minr_text: "100%"
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release:
                     root.feed_drop_down.open(self)
                     root.feed_drop_down.opened = True
@@ -2836,7 +2846,7 @@
                 tooltip_txt: tr._('Spindle and Vacuum Overrides')
                 main_text: "10000"
                 minr_text: "0.0 C"
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release:
                     root.open_spindle_or_laser_drop_down(self)
 
@@ -2846,7 +2856,7 @@
                 tooltip_txt: tr._('Tool Settings')
                 main_text: "6"
                 minr_text: "0.000"
-                disabled: app.state == 'N/A'
+                disabled: app.session.state == 'N/A'
                 on_release:
                     root.tool_drop_down.open(self)
                     root.tool_drop_down.opened = True
@@ -2856,11 +2866,11 @@
             Label:
                 text: ''
 
-            IconButton:
+            MenuButton:
                 id: menu_button
                 icon: 'data/list.png'
                 icon_size: 24
-                notify: app.fw_has_update or app.ctl_has_update
+                notify: app.session.fw_has_update or app.ctl_has_update
                 on_release:
                     if root.func_drop_down.parent: root.func_drop_down.parent.remove_widget(root.func_drop_down)
                     root.func_drop_down.open(self)
@@ -2870,377 +2880,398 @@
             id: content
             ControlPage:
                 name: 'Control'
-                BoxLayout:
-                    orientation: 'vertical'
-                    Widget:
-                        size_hint_y: 0.2
+                ScrollView:
+                    id: control_scroll
+                    do_scroll_x: False
+                    scroll_type: ['bars', 'content']
+                    scroll_distance: dp(40)
+                    bar_width: dp(6)
+                    bar_color: app.theme.accent
+                    bar_inactive_color: app.theme.surface
                     BoxLayout:
-                        orientation: 'horizontal'
-                        padding: '10dp'
+                        id: control_body
+                        orientation: 'vertical'
+                        size_hint_y: None
+                        height: max(self.minimum_height, control_scroll.height)
+                        padding: dp(8)
+                        spacing: dp(app.theme.spacing)
                         canvas.before:
                             Color:
-                                rgba: 40/255, 40/255, 40/255, 1
+                                rgba: app.theme.jog_page
                             RoundedRectangle:
                                 pos: self.pos
                                 size: self.size
-                                radius: [self.height / 2,]
+                                radius: [dp(app.theme.radius_l),]
+                        Widget:
+                            size_hint_y: 0.12
                         BoxLayout:
-                            id: jog_pad
-                            disabled: not app.jog_controls_enabled
-                            padding: '25dp'
-                            canvas.before:
-                                Color:
-                                    rgba: 50/255, 50/255, 50/255, 1
-                                Ellipse:
-                                    pos: self.pos
-                                    size: self.size
-                            GridLayout:
-                                cols: 3
-                                rows: 3
-                                GridBoxLayout:
-                                GridBoxLayout:
-                                    ToolTipButton:
-                                        text: 'Y+' if app.invert_y_axis_jogging else "Y-"
+                            id: wide_row
+                            orientation: 'horizontal'
+                            padding: dp(8)
+                            spacing: dp(app.theme.spacing)
+                            size_hint_y: None if app.control_compact else 1
+                            height: 0 if app.control_compact else max(self.minimum_height, dp(app.theme.control_page_min))
+                            size_hint_min_y: 0 if app.control_compact else self.minimum_height
+                            opacity: 0 if app.control_compact else 1
+                            disabled: app.control_compact
+                            FloatLayout:
+                                id: jog_pad
+                                disabled: not app.session.jog_controls_enabled
+                                canvas.before:
+                                    Color:
+                                        rgba: app.theme.jog_pad
+                                    Ellipse:
+                                        pos: self.center_x - min(self.width, self.height) / 2, self.center_y - min(self.width, self.height) / 2
+                                        size: min(self.width, self.height), min(self.width, self.height)
+                                SquareGrid:
+                                    cols: 3
+                                    rows: 3
+                                    size_hint: 1, 1
+                                    pos_hint: {'x': 0, 'y': 0}
+                                    spacing: dp(8)
+                                    padding: min(self.width, self.height) * 0.12
+                                    Widget:
+                                    JogAxisTipButton:
+                                        axis_label: 'Y+' if app.invert_y_axis_jogging else "Y-"
                                         on_press: root.controller.jog("Y{}{}".format('' if app.invert_y_axis_jogging else '-', root.step_xy.text))
                                         on_release: root.controller.stopContinuousJog()
                                         tooltip_image: 'data/AxisMotion/AxisMotion_YPos.png' if app.invert_y_axis_jogging else 'data/AxisMotion/AxisMotion_YNeg.png'
                                         tooltip_image_size: [300,300]
                                         small_icon: True
-                                        tooltip_radius: 30     
-                                GridBoxLayout:
-                                GridBoxLayout:
-                                    ToolTipButton:
-                                        text: 'X-'
+                                    Widget:
+                                    JogAxisTipButton:
+                                        axis_label: 'X-'
                                         on_press: root.controller.jog("X-{}".format(root.step_xy.text))
                                         on_release: root.controller.stopContinuousJog()
                                         tooltip_image: 'data/AxisMotion/AxisMotion_XNeg.png'
                                         tooltip_image_size: [300,300]
                                         small_icon: True
-                                        tooltip_radius: 30 
-                                GridBoxLayout:
-                                    Label:
-                                    Spinner:
-                                        id: step_xy
-                                        center: 0.5, 0.5
-                                        size_hint_y: None
-                                        height: '40dp'
-                                        text: app.jog_step_xy
-                                        on_text: app.jog_step_xy = self.text
-                                        values: '10', '1', '0.1', '0.01', '0.005'
-                                    Label:
-
-                                GridBoxLayout:
-                                    ToolTipButton:
-                                        text: 'X+'
+                                    GridBoxLayout:
+                                        Label:
+                                        Spinner:
+                                            id: step_xy
+                                            center: 0.5, 0.5
+                                            size_hint_y: None
+                                            height: '40dp'
+                                            text: app.jog_step_xy
+                                            on_text: app.jog_step_xy = self.text
+                                            values: '10', '1', '0.1', '0.01', '0.005'
+                                        Label:
+                                    JogAxisTipButton:
+                                        axis_label: 'X+'
                                         on_press: root.controller.jog("X{}".format(root.step_xy.text))
                                         on_release: root.controller.stopContinuousJog()
                                         tooltip_image: 'data/AxisMotion/AxisMotion_XPos.png'
                                         tooltip_image_size: [300,300]
                                         small_icon: True
-                                        tooltip_radius: 30 
-                                GridBoxLayout:
-                                GridBoxLayout:
-                                    ToolTipButton:
-                                        text: 'Y-' if app.invert_y_axis_jogging else "Y+"
+                                    Widget:
+                                    JogAxisTipButton:
+                                        axis_label: 'Y-' if app.invert_y_axis_jogging else "Y+"
                                         on_press: root.controller.jog("Y{}{}".format('-' if app.invert_y_axis_jogging else '', root.step_xy.text))
                                         on_release: root.controller.stopContinuousJog()
                                         tooltip_image: 'data/AxisMotion/AxisMotion_YNeg.png' if app.invert_y_axis_jogging else 'data/AxisMotion/AxisMotion_YPos.png'
                                         tooltip_image_size: [300,300]
                                         small_icon: True
-                                        tooltip_radius: 30 
-                                GridBoxLayout:
-                        BoxLayout:
-                            orientation: 'vertical'
-                            padding: '10dp'
-                            Widget:
-                                size_hint_y: 0.15
+                                    Widget:
                             BoxLayout:
-                                disabled: not app.jog_controls_enabled
+                                id: action_column
                                 orientation: 'vertical'
-                                padding: '3dp'
-                                size_hint_y: 0.3
-                                size_hint_min_y: '41dp'  # 35dp button + 3dp padding top + 3dp padding bottom
+                                padding: '10dp'
+                                size_hint_min_y: self.minimum_height
+                                Widget:
+                                    size_hint_y: 0.15
                                 BoxLayout:
-                                    id: macro_bar
+                                    disabled: not app.session.jog_controls_enabled
+                                    orientation: 'vertical'
                                     padding: '3dp'
-                                    canvas.before:
-                                        Color:
-                                            rgba: 50/255, 50/255, 50/255, 1
-                                        RoundedRectangle:
-                                            pos: self.pos
-                                            size: self.size
-                                            radius: [dp(12),]
-                                    GridLayout:
-                                        cols: 3
-                                        rows: 1
-                                        spacing: '3dp'
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                text: tr._('Macro 1')
-                                                id: touch_macro_1_btn
-                                                center: 0.5, 0.5
-                                                height: '35dp'
-                                                on_release: app.root.run_macro(1)
+                                    size_hint_y: 0.3
+                                    size_hint_min_y: '41dp'  # 35dp button + 3dp padding top + 3dp padding bottom
+                                    BoxLayout:
+                                        id: macro_bar
+                                        padding: '3dp'
+                                        canvas.before:
+                                            Color:
+                                                rgba: app.theme.jog_pad
+                                            RoundedRectangle:
+                                                pos: self.pos
+                                                size: self.size
+                                                radius: [dp(app.theme.radius_m),]
+                                        GridLayout:
+                                            cols: 3
+                                            rows: 1
+                                            spacing: '3dp'
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    text: tr._('Macro 1')
+                                                    id: touch_macro_1_btn
+                                                    center: 0.5, 0.5
+                                                    height: '35dp'
+                                                    on_release: widget_session(self).run_macro(1)
 
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                id: touch_macro_2_btn
-                                                text: tr._('Macro 2')
-                                                height: '35dp'
-                                                on_release: app.root.run_macro(2)
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    id: touch_macro_2_btn
+                                                    text: tr._('Macro 2')
+                                                    height: '35dp'
+                                                    on_release: widget_session(self).run_macro(2)
 
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                id: touch_macro_3_btn
-                                                text: tr._('Macro 3')
-                                                height: '35dp'
-                                                on_release: app.root.run_macro(3)
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    id: touch_macro_3_btn
+                                                    text: tr._('Macro 3')
+                                                    height: '35dp'
+                                                    on_release: widget_session(self).run_macro(3)
 
-                            Widget:
-                                size_hint_y: 0.15
-                            BoxLayout:
-                                # Enabled for Idle/Run/Tool/Pause so Light & Ext. Control stay usable mid-job.
-                                # Other buttons below keep their own Idle-only disabled rules.
-                                disabled: app.state != 'Idle' and app.state != 'Run' and app.state != 'Tool' and app.state != 'Pause'
-                                orientation: 'vertical'
-                                padding: '3dp'
-                                size_hint_min_y: '176dp'  # 35dp button x4 + 10dp spacing between buttons x 3 + 3dp padding top + 3dp padding bottom
+                                Widget:
+                                    size_hint_y: 0.15
                                 BoxLayout:
+                                    # Enabled for Idle/Run/Tool/Pause so Light & Ext. Control stay usable mid-job.
+                                    # Other buttons below keep their own Idle-only disabled rules.
+                                    disabled: app.session.state != 'Idle' and app.session.state != 'Run' and app.session.state != 'Tool' and app.session.state != 'Pause'
+                                    orientation: 'vertical'
                                     padding: '3dp'
-                                    canvas.before:
-                                        Color:
-                                            rgba: 50/255, 50/255, 50/255, 1
-                                        RoundedRectangle:
-                                            pos: self.pos
-                                            size: self.size
-                                            radius: [dp(12),]
-                                    GridLayout:
-                                        id: manual_actions
-                                        padding: '10dp'
-                                        cols: 3
-                                        rows: 4
-                                        spacing: dp(3)
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                id: unlock_btn
-                                                disabled: app.state != 'Idle'
-                                                text: tr._('Unlock')
-                                                on_release: root.controller.unlock()
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                id: reset_btn
-                                                disabled: app.state != 'Idle'
-                                                text: tr._('Reset')
-                                                on_release: root.controller.reset()
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                id: home_btn
-                                                disabled: app.state != 'Idle'
-                                                text: tr._('Home')
-                                                on_release: root.controller.home()
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                disabled: app.state != 'Idle' or app.selected_remote_filename == ''
-                                                text: tr._('Margin...')
-                                                on_release:
-                                                    root.coord_popup.mode = 'Margin'
-                                                    root.coord_popup.set_config('margin', 'active', True)
-                                                    root.coord_popup.set_config('zprobe', 'active', False)
-                                                    root.coord_popup.set_config('leveling', 'active', False)
-                                                    root.coord_popup.load_config()
-                                                    root.coord_popup.open()
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                disabled: app.state != 'Idle' or app.selected_remote_filename == ''
-                                                text: tr._('ZProbe...')
-                                                on_release:
-                                                    root.coord_popup.mode = 'ZProbe'
-                                                    root.coord_popup.set_config('margin', 'active', False)
-                                                    root.coord_popup.set_config('zprobe', 'active', True)
-                                                    root.coord_popup.set_config('leveling', 'active', False)
-                                                    root.coord_popup.load_config()
-                                                    root.coord_popup.open()
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                disabled: app.state != 'Idle' or app.selected_remote_filename == '' or app.has_4axis
-                                                text: tr._('AutoLevel...')
-                                                on_release:
-                                                    root.coord_popup.mode = 'Leveling'
-                                                    root.coord_popup.set_config('margin', 'active', False)
-                                                    root.coord_popup.set_config('zprobe', 'active', True)
-                                                    root.coord_popup.set_config('leveling', 'active', True)
-                                                    root.coord_popup.load_config()
-                                                    root.coord_popup.open()
-                                        GridBoxLayout:
-                                            Spinner:
-                                                center: 0.5, 0.5
-                                                height: '35dp'
-                                                disabled: app.state != 'Idle'
-                                                text: tr._('Goto...')
-                                                values: ['Clearance', 'Work Origin', 'Path Origin', 'Anchor1', 'Anchor2'] if app.has_anchor2 else ['Clearance', 'Work Origin', 'Path Origin', 'Anchor1']
-                                                on_text:
-                                                    if self.text != tr._("Goto..."): app.root.controller.gotoPosition(self.text)
-                                                    if self.text != tr._("Goto..."): self.text = tr._('Goto...')
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                disabled: app.state != 'Idle'
-                                                text: tr._('Set Origin')
-                                                on_release: root.coord_popup.origin_popup.open()
-                                        GridBoxLayout:
-                                            SmallRoundButton:
-                                                disabled: not app.is_community_firmware or app.state != 'Idle'
-                                                text: tr._('Probing...')
-                                                on_release: app.root.open_probing_popup()
+                                    size_hint_min_y: '176dp'  # 35dp button x4 + 10dp spacing between buttons x 3 + 3dp padding top + 3dp padding bottom
+                                    BoxLayout:
+                                        padding: '3dp'
+                                        canvas.before:
+                                            Color:
+                                                rgba: app.theme.jog_pad
+                                            RoundedRectangle:
+                                                pos: self.pos
+                                                size: self.size
+                                                radius: [dp(app.theme.radius_m),]
+                                        GridLayout:
+                                            id: manual_actions
+                                            padding: '10dp'
+                                            cols: 3
+                                            rows: 4
+                                            spacing: dp(3)
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    id: unlock_btn
+                                                    disabled: app.session.state != 'Idle'
+                                                    text: tr._('Unlock')
+                                                    on_release: root.controller.unlock()
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    id: reset_btn
+                                                    disabled: app.session.state != 'Idle'
+                                                    text: tr._('Reset')
+                                                    on_release: root.controller.reset()
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    id: home_btn
+                                                    disabled: app.session.state != 'Idle'
+                                                    text: tr._('Home')
+                                                    on_release: root.controller.home()
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    disabled: app.session.state != 'Idle' or app.session.selected_remote_filename == ''
+                                                    text: tr._('Margin...')
+                                                    on_release:
+                                                        root.coord_popup.mode = 'Margin'
+                                                        root.coord_popup.set_config('margin', 'active', True)
+                                                        root.coord_popup.set_config('zprobe', 'active', False)
+                                                        root.coord_popup.set_config('leveling', 'active', False)
+                                                        root.coord_popup.load_config()
+                                                        root.coord_popup.open()
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    disabled: app.session.state != 'Idle' or app.session.selected_remote_filename == ''
+                                                    text: tr._('ZProbe...')
+                                                    on_release:
+                                                        root.coord_popup.mode = 'ZProbe'
+                                                        root.coord_popup.set_config('margin', 'active', False)
+                                                        root.coord_popup.set_config('zprobe', 'active', True)
+                                                        root.coord_popup.set_config('leveling', 'active', False)
+                                                        root.coord_popup.load_config()
+                                                        root.coord_popup.open()
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    disabled: app.session.state != 'Idle' or app.session.selected_remote_filename == '' or app.session.has_4axis
+                                                    text: tr._('AutoLevel...')
+                                                    on_release:
+                                                        root.coord_popup.mode = 'Leveling'
+                                                        root.coord_popup.set_config('margin', 'active', False)
+                                                        root.coord_popup.set_config('zprobe', 'active', True)
+                                                        root.coord_popup.set_config('leveling', 'active', True)
+                                                        root.coord_popup.load_config()
+                                                        root.coord_popup.open()
+                                            GridBoxLayout:
+                                                Spinner:
+                                                    center: 0.5, 0.5
+                                                    height: '35dp'
+                                                    disabled: app.session.state != 'Idle'
+                                                    text: tr._('Goto...')
+                                                    values: ['Clearance', 'Work Origin', 'Path Origin', 'Anchor1', 'Anchor2'] if app.session.has_anchor2 else ['Clearance', 'Work Origin', 'Path Origin', 'Anchor1']
+                                                    on_text:
+                                                        if self.text != tr._("Goto..."): widget_session(self).controller.gotoPosition(self.text)
+                                                        if self.text != tr._("Goto..."): self.text = tr._('Goto...')
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    disabled: app.session.state != 'Idle'
+                                                    text: tr._('Set Origin')
+                                                    on_release: root.coord_popup.origin_popup.open()
+                                            GridBoxLayout:
+                                                SmallRoundButton:
+                                                    disabled: not app.session.is_community_firmware or app.session.state != 'Idle'
+                                                    text: tr._('Probing...')
+                                                    on_release: widget_session(self).open_probing_popup()
 
-                                        # 4th row
-                                        GridBoxLayout:
-                                            ToggleButton:
-                                                id: light_toggle
-                                                text: tr._('Light')
-                                                height: '35dp'
-                                                on_release: app.root.controller.setLightSwitch(not self.state=="normal")
+                                            # 4th row
+                                            GridBoxLayout:
+                                                ToggleButton:
+                                                    id: light_toggle
+                                                    text: tr._('Light')
+                                                    height: '35dp'
+                                                    on_release: widget_session(self).controller.setLightSwitch(not self.state=="normal")
 
-                                        GridBoxLayout:
-                                            ToggleButton:
-                                                text: tr._('Ext. Control')
-                                                height: '35dp'
-                                                on_release: app.root.controller.setExternalControl(100 if self.state=="down" else 0)
+                                            GridBoxLayout:
+                                                ToggleButton:
+                                                    text: tr._('Ext. Control')
+                                                    height: '35dp'
+                                                    on_release: widget_session(self).controller.setExternalControl(100 if self.state=="down" else 0)
 
-                                        GridBoxLayout:
-                                            Spinner:
-                                                center: 0.5, 0.5
-                                                height: '35dp'
-                                                disabled: not app.is_community_firmware or app.state != 'Idle'
-                                                text: tr._('Tools...')
-                                                values: [tr._('CMM Workbench...'), tr._('Facing...')]
-                                                on_text:
-                                                    if self.text == tr._('CMM Workbench...'): app.root.open_cmm_workbench_popup()
-                                                    if self.text == tr._('Facing...'): app.root.open_facing_popup()
-                                                    if self.text != tr._('Tools...'): self.text = tr._('Tools...')
+                                            GridBoxLayout:
+                                                Spinner:
+                                                    center: 0.5, 0.5
+                                                    height: '35dp'
+                                                    disabled: not app.session.is_community_firmware or app.session.state != 'Idle'
+                                                    text: tr._('Tools...')
+                                                    values: [tr._('CMM Workbench...'), tr._('Facing...')]
+                                                    on_text:
+                                                        if self.text == tr._('CMM Workbench...'): widget_session(self).open_cmm_workbench_popup()
+                                                        if self.text == tr._('Facing...'): widget_session(self).open_facing_popup()
+                                                        if self.text != tr._('Tools...'): self.text = tr._('Tools...')
 
-                            Widget:
-                                size_hint_y: 0.1
-                            BoxLayout:
-                                disabled: not app.jog_controls_enabled
-                                orientation: 'vertical'
-                                padding: '3dp'
-                                size_hint_y: 0.5
-                                size_hint_min_y: '79dp'  # 35dp button x2 + 3dp spacing between buttons + 3dp padding top + 3dp padding bottom
+                                Widget:
+                                    size_hint_y: 0.1
                                 BoxLayout:
-                                    id: jog_controls_bar
+                                    disabled: not app.session.jog_controls_enabled
+                                    orientation: 'vertical'
                                     padding: '3dp'
-                                    canvas.before:
-                                        Color:
-                                            rgba: 50/255, 50/255, 50/255, 1
-                                        RoundedRectangle:
-                                            pos: self.pos
-                                            size: self.size
-                                            radius: [dp(12),]
-                                    GridLayout:
-                                        cols: 2
-                                        rows: 2
-                                        spacing: '3dp'
-                                        GridBoxLayout:
-                                            Button:
-                                                text: app.jog_speed_text
-                                                id: jog_speed_btn
-                                                center: 0.5, 0.5
-                                                height: '35dp'
-                                                on_release: root.jog_speed_drop_down.open(self)
+                                    size_hint_y: 0.5
+                                    size_hint_min_y: '79dp'  # 35dp button x2 + 3dp spacing between buttons + 3dp padding top + 3dp padding bottom
+                                    BoxLayout:
+                                        id: jog_controls_bar
+                                        padding: '3dp'
+                                        canvas.before:
+                                            Color:
+                                                rgba: app.theme.jog_pad
+                                            RoundedRectangle:
+                                                pos: self.pos
+                                                size: self.size
+                                                radius: [dp(app.theme.radius_m),]
+                                        GridLayout:
+                                            cols: 2
+                                            rows: 2
+                                            spacing: '3dp'
+                                            GridBoxLayout:
+                                                Button:
+                                                    text: app.session.jog_speed_text
+                                                    id: jog_speed_btn
+                                                    center: 0.5, 0.5
+                                                    height: '35dp'
+                                                    on_release: root.jog_speed_drop_down.open(self)
 
-                                        GridBoxLayout:
-                                            Button:
-                                                id: jog_mode_btn
-                                                disabled: not (app.is_community_firmware and app.fw_version_digitized >= digitize_v("2.0.0"))
-                                                text: tr._('Jog Mode:Step')
-                                                height: '35dp'
-                                                on_release: app.root.toggle_jog_mode()
-                                        GridBoxLayout:
-                                            ToggleButton:
-                                                id: kb_jog_btn
-                                                text: tr._('Keyboard Jogging')
-                                                height: '35dp'
-                                                state: app.jog_keyboard_enable
-                                                on_release: app.root.toggle_keyboard_jog_control()
-                                        GridBoxLayout:
-                                            ToggleButton:
-                                                id: pendant_jogging_en_btn
-                                                text: app.jog_pendant_text
-                                                state: app.jog_pendant_enable
-                                                height: '35dp'
-                                                on_release: app.root.toggle_pendant_jog_control()
+                                            GridBoxLayout:
+                                                Button:
+                                                    id: jog_mode_btn
+                                                    disabled: not (app.session.is_community_firmware and app.session.fw_version_digitized >= digitize_v("2.0.0"))
+                                                    text: tr._('Jog Mode:Step')
+                                                    height: '35dp'
+                                                    on_release: widget_session(self).toggle_jog_mode()
+                                            GridBoxLayout:
+                                                ToggleButton:
+                                                    id: kb_jog_btn
+                                                    text: tr._('Keyboard Jogging')
+                                                    height: '35dp'
+                                                    state: app.session.jog_keyboard_enable
+                                                    on_release: widget_session(self).toggle_keyboard_jog_control()
+                                            GridBoxLayout:
+                                                ToggleButton:
+                                                    id: pendant_jogging_en_btn
+                                                    text: app.session.jog_pendant_text
+                                                    state: app.session.jog_pendant_enable
+                                                    height: '35dp'
+                                                    on_release: widget_session(self).toggle_pendant_jog_control()
 
-                        BoxLayout:
-                            id: az_jog_pad
-                            disabled: not app.jog_controls_enabled
-                            padding: '25dp'
-                            orientation: 'horizontal'
-                            canvas.before:
-                                Color:
-                                    rgba: 50/255, 50/255, 50/255, 1
-                                Ellipse:
-                                    pos: self.pos
-                                    size: self.size
-                            Widget:
-                                size_hint_x: 0.2
-                            GridLayout:
-                                cols: 2
-                                rows: 3
-                                GridBoxLayout:
-                                    ToolTipButton:
-                                        text: 'A+'
+                            FloatLayout:
+                                id: az_jog_pad
+                                disabled: not app.session.jog_controls_enabled
+                                canvas.before:
+                                    Color:
+                                        rgba: app.theme.jog_pad
+                                    Ellipse:
+                                        pos: self.center_x - min(self.width, self.height) / 2, self.center_y - min(self.width, self.height) / 2
+                                        size: min(self.width, self.height), min(self.width, self.height)
+                                SquareGrid:
+                                    cols: 2
+                                    rows: 3
+                                    size_hint: 1, 1
+                                    pos_hint: {'x': 0, 'y': 0}
+                                    spacing: dp(8)
+                                    padding: min(self.width, self.height) * 0.12
+                                    JogAxisTipButton:
+                                        axis_label: 'A+'
                                         on_press: root.controller.jog("A{}".format(root.step_a.text))
                                         on_release: root.controller.stopContinuousJog()
                                         tooltip_image: 'data/AxisMotion/AxisMotion_APos.png'
                                         tooltip_image_size: [300,300]
                                         small_icon: True
-                                        tooltip_radius: 30 
-                                GridBoxLayout:
-                                    RoundButton:
-                                        text: 'Z+'
+                                    JogAxisButton:
+                                        axis_label: 'Z+'
                                         on_press: root.controller.jog("Z{}".format(root.step_z.text))
                                         on_release: root.controller.stopContinuousJog()
-                                GridBoxLayout:
-                                    Label:
-                                    Spinner:
-                                        id: step_a
-                                        center: 0.5, 0.5
-                                        size_hint_y: None
-                                        height: '40dp'
-                                        text: app.jog_step_a
-                                        on_text: app.jog_step_a = self.text
-                                        values: '90', '10', '1', '0.1'
-                                    Label:
-                                GridBoxLayout:
-                                    Label:
-                                    Spinner:
-                                        id: step_z
-                                        center: 0.5, 0.5
-                                        size_hint_y: None
-                                        height: '40dp'
-                                        text: app.jog_step_z
-                                        on_text: app.jog_step_z = self.text
-                                        values: '10', '1', '0.1', '0.01', '0.005'
-                                    Label:
-                                GridBoxLayout:
-                                    ToolTipButton:
-                                        text: 'A-'
+                                    GridBoxLayout:
+                                        Label:
+                                        Spinner:
+                                            id: step_a
+                                            center: 0.5, 0.5
+                                            size_hint_y: None
+                                            height: '40dp'
+                                            text: app.jog_step_a
+                                            on_text: app.jog_step_a = self.text
+                                            values: '90', '10', '1', '0.1'
+                                        Label:
+                                    GridBoxLayout:
+                                        Label:
+                                        Spinner:
+                                            id: step_z
+                                            center: 0.5, 0.5
+                                            size_hint_y: None
+                                            height: '40dp'
+                                            text: app.jog_step_z
+                                            on_text: app.jog_step_z = self.text
+                                            values: '10', '1', '0.1', '0.01', '0.005'
+                                        Label:
+                                    JogAxisTipButton:
+                                        axis_label: 'A-'
                                         on_press: root.controller.jog("A-{}".format(root.step_a.text))
                                         on_release: root.controller.stopContinuousJog()
                                         tooltip_image: 'data/AxisMotion/AxisMotion_ANeg.png'
                                         tooltip_image_size: [300,300]
                                         small_icon: True
-                                        tooltip_radius: 30 
-                                GridBoxLayout:
-                                    RoundButton:
-                                        text: 'Z-'
+                                    JogAxisButton:
+                                        axis_label: 'Z-'
                                         on_press: root.controller.jog("Z-{}".format(root.step_z.text))
                                         on_release: root.controller.stopContinuousJog()
-
-                            Widget:
-                                size_hint_x: 0.2
-                    Widget:
-                        size_hint_y: 0.2
+                        BoxLayout:
+                            id: compact_stack
+                            orientation: 'vertical'
+                            size_hint_y: None
+                            height: self.minimum_height if app.control_compact else 0
+                            opacity: 1 if app.control_compact else 0
+                            disabled: not app.control_compact
+                            spacing: dp(app.theme.spacing)
+                            BoxLayout:
+                                id: pad_row
+                                orientation: 'horizontal'
+                                size_hint_y: None
+                                height: dp(app.theme.pad_row_height) if app.control_compact else 0
+                                spacing: dp(app.theme.spacing)
+                        Widget:
+                            size_hint_y: 0.12
 
             FilePage:
                 name: 'File'
@@ -3253,19 +3284,13 @@
                             size_hint_x: 0.5
                             strip_size: '5dp'
                             sizable_from: 'right'
-                            canvas.before:
-                                Color:
-                                    rgba: 0.6, 0.6, 0.6, 1  # Grey color for the strip
-                                Rectangle:
-                                    pos: self.x, self.y + self.height - self.strip_size
-                                    size: self.width, self.strip_size
                             BoxLayout:
                                 id: gcode_pane
                                 # size_hint_x: 0.5
                                 orientation: 'vertical'
                                 canvas.before:
                                     Color:
-                                        rgba: 35/255.0, 35/255.0, 35/255.0, 1
+                                        rgba: app.theme.panel_inset
                                     Rectangle:
                                         pos: self.pos
                                         size: self.size
@@ -3273,7 +3298,6 @@
                                 BoxLayout:
                                     size_hint_y: None
                                     height: dp(40)
-                                    spacing: dp(4)
                                     CmdPaneTab:
                                         tab_text: tr._('File')
                                         tooltip_txt: tr._('Show the loaded G-code file')
@@ -3321,7 +3345,6 @@
                                         name: 'manual_cmd_page'
                                         BoxLayout:
                                             orientation: 'vertical'
-                                            spacing: '5dp'
                                             ManualRV:
                                                 id: manual_rv
                                                 scroll_type: ['bars', 'content']
@@ -3338,25 +3361,41 @@
                                                     spacing: dp(0.5)
                                                     multiselect: False
                                                     touch_multiselect: False
-                                            BoxLayout:
-                                                orientation: 'horizontal'
+                                            MdiSplitter:
+                                                sizable_from: 'top'
                                                 size_hint_y: None
-                                                height: '66dp'
-                                                MDITextInput:
-                                                    id: manual_cmd
-                                                    hint_text: tr._('Enter command...')
-                                                    multiline: True
-                                                    on_text_validate:
-                                                        if app.state == 'Idle' or app.state == 'Pause' or root.allow_mdi_while_machine_running == '1' : root.send_cmd()
-                                                ToolTipButton:
-                                                    id: send_cmd
-                                                    width: '40dp'
-                                                    size_hint_x: None
-                                                    text: tr._('send')
-                                                    tooltip_txt: tr._('The MDI is a console that allows you to send individual gcodes, and commands such as to change config values on the machine')
-                                                    disabled: (app.state != 'Idle' and app.state != 'Pause' and root.allow_mdi_while_machine_running in ['0', 'false', False])
-                                                    on_release:
-                                                        root.send_cmd()
+                                                strip_size: '5dp'
+                                                min_size: dp(40) + self.strip_size
+                                                max_size: max(self.min_size, self.parent.height - dp(80)) if self.parent else dp(500)
+                                                keep_within_parent: True
+                                                height: dp(66) + self.strip_size
+                                                BoxLayout:
+                                                    orientation: 'horizontal'
+                                                    MDITextInput:
+                                                        id: manual_cmd
+                                                        hint_text: tr._('Enter command...')
+                                                        multiline: True
+                                                        on_text_validate:
+                                                            if app.session.state == 'Idle' or app.session.state == 'Pause' or root.allow_mdi_while_machine_running == '1' : root.send_cmd()
+                                                    ToolTipButton:
+                                                        id: send_cmd
+                                                        width: '48dp'
+                                                        size_hint_x: None
+                                                        padding: dp(4), 0
+                                                        corner_radii: 0, 0, 0, 0
+                                                        use_theme_text: False
+                                                        color: app.theme.text_on_fill if self.state == 'down' and not self.disabled else app.theme.mdi_send_text
+                                                        canvas.before:
+                                                            Color:
+                                                                rgba: app.theme.accent if self.state == 'down' and not self.disabled else app.theme.mdi_send_bg
+                                                            Rectangle:
+                                                                pos: self.pos
+                                                                size: self.size
+                                                        text: tr._('send')
+                                                        tooltip_txt: tr._('The MDI is a console that allows you to send individual gcodes, and commands such as to change config values on the machine')
+                                                        disabled: (app.session.state != 'Idle' and app.session.state != 'Pause' and root.allow_mdi_while_machine_running in ['0', 'false', False])
+                                                        on_release:
+                                                            root.send_cmd()
                         FloatBox:
                             id: float_layout
                             color_scheme_panel: color_scheme_panel
@@ -3364,6 +3403,10 @@
                             camera_view: camera_view
                             tool_bar: tool_bar
                             gcode_ctl_bar: gcode_ctl_bar
+                            bottom_dock: bottom_dock
+                            camera_toggle_btn: camera_toggle_btn
+                            graph_toggle_btn: graph_toggle_btn
+                            collapsed_peer_strip: collapsed_peer_strip
                             BoxLayout:
                                 orientation: 'vertical'
                                 pos: float_layout.pos
@@ -3373,68 +3416,144 @@
                                     size_hint_y: 1
                                     orientation: 'vertical'
                                 CollapsibleSplitter:
-                                    id: camera_splitter
+                                    id: bottom_dock
                                     sizable_from: 'top'
                                     collapsed: True
                                     size_hint_y: None
-                                    strip_size: '5dp' if app.supports_camera else 0
+                                    strip_size: '5dp'
                                     min_size: self.strip_size
                                     keep_within_parent: True
-                                    opacity: 1 if app.supports_camera else 0
-                                    disabled: not app.supports_camera
                                     canvas.before:
                                         Color:
-                                            rgba: 0.6, 0.6, 0.6, 1
+                                            rgba: app.theme.surface
                                         Rectangle:
                                             pos: self.x, self.y + self.height - self.strip_size
                                             size: self.width, self.strip_size
-                                    FloatLayout:
-                                        canvas.before:
-                                            Color:
-                                                rgba: 0, 0, 0, 1
-                                            Rectangle:
-                                                pos: self.pos
-                                                size: self.size
-                                        CameraView:
-                                            id: camera_view
-                                            pos: self.parent.pos
-                                            size: self.parent.size
-                                            brightness: app.camera_brightness
-                                            contrast: app.camera_contrast
-                                            gamma: app.camera_gamma
-                                        CameraReconnectSpinner:
-                                            active: app.camera_reconnecting
-                                            pos: self.parent.pos
-                                            size: self.parent.size
-                                        CameraControls:
-                                            id: camera_controls
-                                            pos_hint: {'x': 0, 'top': 1}
+                                    BoxLayout:
+                                        id: bottom_dock_body
+                                        orientation: 'horizontal'
+                                        FloatLayout:
+                                            id: camera_pane
+                                            size_hint_x: None
+                                            width: 0
+                                            opacity: 0
+                                            disabled: True
+                                            canvas.before:
+                                                Color:
+                                                    rgba: app.theme.bg
+                                                Rectangle:
+                                                    pos: self.pos
+                                                    size: self.size
+                                            CameraView:
+                                                id: camera_view
+                                                pos: self.parent.pos
+                                                size: self.parent.size
+                                                brightness: app.session.camera_brightness
+                                                contrast: app.session.camera_contrast
+                                                gamma: app.session.camera_gamma
+                                            CameraReconnectSpinner:
+                                                active: app.session.camera_reconnecting
+                                                pos: self.parent.pos
+                                                size: self.parent.size
+                                            CameraControls:
+                                                id: camera_controls
+                                                x: self.parent.x + dp(4) if self.parent else 0
+                                                y: self.parent.top - self.height - dp(4) if self.parent else 0
+                                        Splitter:
+                                            id: graph_pane
+                                            sizable_from: 'left'
+                                            size_hint_x: None
+                                            width: 0
+                                            strip_size: 0
+                                            min_size: 0
+                                            keep_within_parent: True
+                                            canvas.before:
+                                                Color:
+                                                    rgba: app.theme.surface
+                                                Rectangle:
+                                                    pos: self.x, self.y
+                                                    size: self.strip_size, self.height
+                                            FloatLayout:
+                                                canvas.before:
+                                                    Color:
+                                                        rgba: app.theme.graph_bg
+                                                    Rectangle:
+                                                        pos: self.pos
+                                                        size: self.size
+                                                BoxLayout:
+                                                    # Right inset clears the 25dp buttons and their 4dp margin.
+                                                    padding: [dp(10), dp(10), dp(10) + dp(25) + dp(4), dp(10)]
+                                                    size_hint: None, None
+                                                    pos: self.parent.pos
+                                                    size: self.parent.size
+                                                    StaticMatplotFigureTwinx:
+                                                        id: graph_chart
+                                                GraphControls:
+                                                    id: graph_controls
+                                                    line1_metric: root.graph_line1_metric
+                                                    line2_metric: root.graph_line2_metric
+                                                    time_range: root.graph_time_range
+                                                    granularity: root.graph_granularity
+                                                    opacity: 1 if root.graph_pane_open else 0
+                                                    disabled: not root.graph_pane_open
+                                                TransparentButton:
+                                                    size_hint: None, None
+                                                    width: '25dp'
+                                                    height: '25dp'
+                                                    x: self.parent.right - self.width - dp(4) if self.parent else 0
+                                                    y: self.parent.y + dp(4) if self.parent else 0
+                                                    icon_size: 16
+                                                    chrome: True
+                                                    opacity: 1 if root.graph_pane_open else 0
+                                                    disabled: not root.graph_pane_open
+                                                    icon: 'data/start.png' if root.graph_updates_paused else 'data/suspend.png'
+                                                    tooltip_txt: tr._('Resume graph') if root.graph_updates_paused else tr._('Pause graph')
+                                                    on_release: root.toggle_graph_updates()
+                                Widget:
+                                    id: collapsed_peer_strip
+                                    size_hint_y: None
+                                    height: 0
+                                    canvas.before:
+                                        Color:
+                                            rgba: app.theme.surface
+                                        Rectangle:
+                                            pos: self.pos
+                                            size: self.size
                             SimStatsHud:
                                 id: sim_stats_hud
-                                x: float_layout.x
-                                y: gcode_ctl_bar.top + dp(2)
+                                x: float_layout.x + dp(8)
+                                y: gcode_ctl_bar.top + dp(8)
                             GcodeColorSchemePanel:
                                 id: color_scheme_panel
                             BoxLayout:
                                 id: tool_bar
                                 orbit: True
                                 size_hint: None, None
-                                width: self.minimum_width
-                                height: dp(48) if app.show_gcode_ctl_bar else 0
-                                opacity: 1 if app.show_gcode_ctl_bar else 0
-                                disabled: not app.show_gcode_ctl_bar
-                                pos_hint: {'x': 0.0, 'top': 1.0}
+                                padding: dp(4) if app.session.show_gcode_ctl_bar else 0
+                                width: self.minimum_width if app.session.show_gcode_ctl_bar else 0
+                                height: self.minimum_height if app.session.show_gcode_ctl_bar else 0
+                                opacity: 1 if app.session.show_gcode_ctl_bar else 0
+                                disabled: not app.session.show_gcode_ctl_bar
+                                x: float_layout.x + dp(8)
+                                y: float_layout.top - self.height - dp(8)
                                 canvas.before:
                                     Color:
-                                        rgba: 10/255, 10/255, 10/255, 0.2
-                                    Rectangle:
+                                        rgba: app.theme.viewer_hud_bg
+                                    RoundedRectangle:
                                         pos: self.pos
                                         size: self.size
+                                        radius: [dp(app.theme.radius_m),]
+                                canvas.after:
+                                    Color:
+                                        rgba: app.theme.border[0], app.theme.border[1], app.theme.border[2], .45
+                                    Line:
+                                        width: dp(1)
+                                        rounded_rectangle: (self.x + dp(0.5), self.y + dp(0.5), max(0, self.width - dp(1)), max(0, self.height - dp(1)), dp(app.theme.radius_m))
                                 GcodeViewerToolBarButton:
                                     width: '50dp'
                                     active: tool_bar.orbit
                                     icon: 'data/GcodeViewer/orbit.png'
-                                    disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+                                    disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
                                     on_release:
                                         tool_bar.orbit = True
                                         root.gcode_viewer.set_orbit(True)
@@ -3442,26 +3561,26 @@
                                     width: '50dp'
                                     active: not tool_bar.orbit
                                     icon: 'data/GcodeViewer/pan.png'
-                                    disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+                                    disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
                                     on_release:
                                         tool_bar.orbit = False
                                         root.gcode_viewer.set_orbit(False)
                                 GcodeViewerToolBarButton:
                                     width: '50dp'
                                     icon: 'data/GcodeViewer/zoom_in.png'
-                                    disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+                                    disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
                                     on_release:
                                         root.gcode_viewer.zoom_in()
                                 GcodeViewerToolBarButton:
                                     width: '50dp'
                                     icon: 'data/GcodeViewer/zoom_out.png'
-                                    disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+                                    disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
                                     on_release:
                                         root.gcode_viewer.zoom_out()
                                 GcodeViewerToolBarButton:
                                     width: '50dp'
                                     icon: 'data/GcodeViewer/zoom_fit.png'
-                                    disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+                                    disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
                                     on_release:
                                         root.gcode_viewer.restore_default_view()
                                 GcodeViewerToolBarButton:
@@ -3469,200 +3588,231 @@
                                     padding: [0, 0, dp(12), 0]
                                     icon: 'data/GcodeViewer/display-settings.png'
                                     tooltip_txt: tr._('Display settings')
-                                    disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+                                    disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
                                     on_release: root.gcode_viewer_display_drop_down.open(self)
                                     canvas.after:
                                         Color:
-                                            rgba: tuple(app.active_color) if (self.active and not self.disabled) else ((110/255, 110/255, 110/255, 1) if self.disabled else (219/255, 219/255, 219/255, 1))
+                                            rgba: tuple(app.theme.active_color) if (self.active and not self.disabled) else (app.theme.text_disabled if self.disabled else app.theme.icon)
                                         Triangle:
                                             points: [self.right - dp(13), self.center_y + dp(3), self.right - dp(5), self.center_y + dp(3), self.right - dp(9), self.center_y - dp(3)]
 
                             BoxLayout:
                                 id: gcode_ctl_bar
-                                size_hint_x: 1
-                                size_hint_y: 0.2 if app.show_gcode_ctl_bar else 0
-                                opacity: 1 if app.show_gcode_ctl_bar else 0
                                 orientation: 'vertical'
-                                pos: gcode_viewer_container.pos
-                                canvas.before:
-                                    Color:
-                                        rgba: 10/255, 10/255, 10/255, 0.2
-                                    Rectangle:
-                                        pos: self.pos
-                                        size: self.size
-                                BoxLayout:
-                                    Widget:
-                                    TransparentButton:
-                                        height: '0dp'
-                                        icon: 'data/to_start.png'
-                                        icon_size: 24
-                                        disabled: (app.selected_remote_filename == '' and app.selected_local_filename == '') or (app.state != 'Idle' and app.state != 'N/A')
-                                        on_release:
-                                            root.gcode_play_to_start()
-                                    TransparentButton:
-                                        icon: 'data/backward.png'
-                                        icon_size: 24
-                                        disabled: (app.selected_remote_filename == '' and app.selected_local_filename == '') or (app.state != 'Idle' and app.state != 'N/A')
-                                        on_release:
-                                            root.gcode_play_speed_down()
-                                    TransparentButton:
-                                        icon: 'data/suspend.png' if root.gcode_playing else 'data/start.png'
-                                        icon_size: 26 if root.gcode_playing else 18
-                                        disabled: (app.selected_remote_filename == '' and app.selected_local_filename == '') or (app.state != 'Idle' and app.state != 'N/A')
-                                        on_release:
-                                            root.gcode_play_toggle()
-                                    TransparentButton:
-                                        icon: 'data/forward.png'
-                                        icon_size: 24
-                                        disabled: (app.selected_remote_filename == '' and app.selected_local_filename == '') or (app.state != 'Idle' and app.state != 'N/A')
-                                        on_release:
-                                            root.gcode_play_speed_up()
-                                    TransparentButton:
-                                        icon: 'data/to_end.png'
-                                        icon_size: 24
-                                        disabled: (app.selected_remote_filename == '' and app.selected_local_filename == '') or (app.state != 'Idle' and app.state != 'N/A')
-                                        on_release:
-                                            root.gcode_play_to_end()
-
-                                    Widget:
+                                size_hint: None, None
+                                width: gcode_viewer_container.width if app.session.show_gcode_ctl_bar else 0
+                                height: self.minimum_height if app.session.show_gcode_ctl_bar else 0
+                                padding: [dp(8), 0] if app.session.show_gcode_ctl_bar else [0, 0, 0, 0]
+                                spacing: dp(4) if app.session.show_gcode_ctl_bar else 0
+                                opacity: 1 if app.session.show_gcode_ctl_bar else 0
+                                x: gcode_viewer_container.x
+                                # Lift clear of the dock toggle buttons (graph, and camera when present) that sit on the viewer edge.
+                                y: gcode_viewer_container.y + dp(30)
+                                AnchorLayout:
+                                    size_hint_y: None
+                                    height: dp(44) if app.session.show_gcode_ctl_bar else 0
+                                    anchor_x: 'center'
+                                    anchor_y: 'center'
+                                    BoxLayout:
+                                        size_hint: None, None
+                                        width: self.minimum_width
+                                        height: dp(44) if app.session.show_gcode_ctl_bar else 0
+                                        padding: dp(4) if app.session.show_gcode_ctl_bar else 0
+                                        spacing: dp(2)
+                                        canvas.before:
+                                            Color:
+                                                rgba: app.theme.viewer_hud_bg
+                                            RoundedRectangle:
+                                                pos: self.pos
+                                                size: self.size
+                                                radius: [dp(app.theme.radius_m),]
+                                        canvas.after:
+                                            Color:
+                                                rgba: app.theme.border[0], app.theme.border[1], app.theme.border[2], .45
+                                            Line:
+                                                width: dp(1)
+                                                rounded_rectangle: (self.x + dp(0.5), self.y + dp(0.5), max(0, self.width - dp(1)), max(0, self.height - dp(1)), dp(app.theme.radius_m))
+                                        GcodeTransportButton:
+                                            icon: 'data/to_start.png'
+                                            icon_size: 24
+                                            disabled: (app.session.selected_remote_filename == '' and app.session.selected_local_filename == '') or (app.session.state != 'Idle' and app.session.state != 'N/A')
+                                            on_release:
+                                                root.gcode_play_to_start()
+                                        GcodeTransportButton:
+                                            icon: 'data/backward.png'
+                                            icon_size: 24
+                                            disabled: (app.session.selected_remote_filename == '' and app.session.selected_local_filename == '') or (app.session.state != 'Idle' and app.session.state != 'N/A')
+                                            on_release:
+                                                root.gcode_play_speed_down()
+                                        GcodeTransportButton:
+                                            icon: 'data/suspend.png' if root.gcode_playing else 'data/start.png'
+                                            icon_size: 26 if root.gcode_playing else 18
+                                            disabled: (app.session.selected_remote_filename == '' and app.session.selected_local_filename == '') or (app.session.state != 'Idle' and app.session.state != 'N/A')
+                                            on_release:
+                                                root.gcode_play_toggle()
+                                        GcodeTransportButton:
+                                            icon: 'data/forward.png'
+                                            icon_size: 24
+                                            disabled: (app.session.selected_remote_filename == '' and app.session.selected_local_filename == '') or (app.session.state != 'Idle' and app.session.state != 'N/A')
+                                            on_release:
+                                                root.gcode_play_speed_up()
+                                        GcodeTransportButton:
+                                            icon: 'data/to_end.png'
+                                            icon_size: 24
+                                            disabled: (app.session.selected_remote_filename == '' and app.session.selected_local_filename == '') or (app.session.state != 'Idle' and app.session.state != 'N/A')
+                                            on_release:
+                                                root.gcode_play_to_end()
                                 GcodePlaySlider:
                                     id: gcode_play_slider
-                                    height: '15dp'
+                                    size_hint_y: None
+                                    height: dp(22) if app.session.show_gcode_ctl_bar else 0
+                                    cursor_size: dp(16), dp(16)
+                                    padding: dp(4)
                                     min: 0
                                     max: 1000
                                     value: 1000
-                                    disabled: app.selected_remote_filename == '' and app.selected_local_filename == ''
+                                    disabled: app.session.selected_remote_filename == '' and app.session.selected_local_filename == ''
                             TransparentButton:
+                                id: camera_toggle_btn
                                 size_hint: None, None
                                 size: '70dp', '28dp'
                                 icon: 'data/camera.png'
                                 icon_size: 17
-                                active: app.camera_streaming
-                                recording: app.timelapse_recording
-                                opacity: 1 if app.supports_camera else 0
-                                disabled: not app.supports_camera
-                                tooltip_txt: tr._('Hide camera') if app.camera_streaming else tr._('Show camera')
-                                pos: camera_splitter.center_x - self.width / 2, float_layout.y if camera_splitter.collapsed else (camera_splitter.top - camera_splitter.strip_size / 2 - self.height / 2)
+                                active: root.camera_pane_open
+                                recording: app.session.timelapse_recording
+                                opacity: 1 if app.session.supports_camera else 0
+                                disabled: not app.session.supports_camera
+                                tooltip_txt: tr._('Hide camera') if root.camera_pane_open else tr._('Show camera')
                                 canvas.before:
                                     Color:
-                                        rgba: 80/255, 80/255, 80/255, 1
-                                    Rectangle:
+                                        rgba: app.theme.surface
+                                    RoundedRectangle:
                                         pos: self.pos
                                         size: self.size
-                                on_release: camera_splitter.toggle_collapsed()
+                                        radius: [dp(app.theme.radius_m),]
+                                on_release: root.toggle_camera_pane()
+                            TransparentButton:
+                                id: graph_toggle_btn
+                                size_hint: None, None
+                                size: '70dp', '28dp'
+                                icon: 'data/chart-bell-curve-cumulative.png'
+                                icon_size: 17
+                                active: root.graph_pane_open
+                                tooltip_txt: tr._('Hide monitoring graph') if root.graph_pane_open else tr._('Show monitoring graph')
+                                canvas.before:
+                                    Color:
+                                        rgba: app.theme.surface
+                                    RoundedRectangle:
+                                        pos: self.pos
+                                        size: self.size
+                                        radius: [dp(app.theme.radius_m),]
+                                on_release: root.toggle_graph_pane()
 
             SettingPage:
                 name: 'Setting'
                 Label:
                     text: tr._('SettingPage')
         BottomBar:
-            height: '50dp'
+            height: dp(app.theme.bottom_bar_height)
             size_hint_y: None
             orientation: 'horizontal'
-            canvas.before:
-                Color:
-                    rgba: 100/255.0, 100/255.0, 100/255.0, 1
-                Line:
-                    width: 1
-                    rectangle: self.x, self.y, self.width, self.height
+            padding: dp(app.theme.bar_padding)
+            spacing: dp(app.theme.spacing)
+            IconButton:
+                id: select_file_btn
+                icon: 'data/file.png'
+                tooltip_txt: tr._('Select File')
+                icon_size: 28
+                width: self.height
+                disabled: app.session.state != 'Idle' and app.session.state != 'N/A' and not app.session.playing
+                on_release: root.open_file_browser()
+            Label:
+                size_hint_x: None
+                width: '3dp'
+            IconButton:
+                id: start_file_btn
+                icon: 'data/start.png' if app.session.state == 'Pause' else 'data/config_start.png'
+                icon_size: 28
+                width: self.height
+                tooltip_txt: tr._('Start File')
+                disabled: (app.session.state != 'Idle' or app.session.selected_remote_filename == '' or app.session.playing) and app.session.state != 'Pause'
+                on_release: root.handle_start_file_action()
             BoxLayout:
-                padding: '3dp'
-                spacing: '2dp'
-                orientation: 'horizontal'
-                canvas:
-                    Color:
-                        rgba: 30/255, 30/255, 30/255, 1
-                    Rectangle:
-                        pos: self.pos
-                        size: self.size
+                id: job_controls_bar
+                spacing: dp(app.theme.spacing)
                 IconButton:
-                    id: select_file_btn
-                    icon: 'data/file.png'
-                    tooltip_txt: tr._('Select File')
-                    icon_size: 21
-                    disabled: app.state != 'Idle' and app.state != 'N/A' and not app.playing
-                    on_release: root.open_file_browser()
+                    id: pause_file_btn
+                    icon: 'data/suspend.png'
+                    icon_size: 28
+                    width: self.height
+                    disabled: app.session.state != 'Run' or not app.session.playing
+                    tooltip_txt: tr._('Pause File at Next Safe Opportunity and Enable MDI Control')
+                    on_release:
+                        widget_session(self).controller.suspendCommand()
+                IconButton:
+                    id: abort_file_btn
+                    icon: 'data/abort.png'
+                    icon_size: 28
+                    width: self.height
+                    tooltip_txt: tr._('Abort File Now')
+                    disabled: (app.session.state != 'Run' and app.session.state != 'Pause') or not app.session.playing
+                    on_release:
+                        widget_session(self).abort_file()
                 Label:
                     size_hint_x: None
                     width: '3dp'
                 IconButton:
-                    id: start_file_btn
-                    icon: 'data/start.png' if app.state == 'Pause' else 'data/config_start.png'
-                    icon_size: 25
-                    tooltip_txt: tr._('Start File')
-                    disabled: (app.state != 'Idle' or app.selected_remote_filename == '' or app.playing) and app.state != 'Pause'
-                    on_release: root.handle_start_file_action()
+                    id: feedhold_btn
+                    icon: 'data/feedhold2.png' if app.session.state == 'Hold' else 'data/feedhold1.png'
+                    icon_size: 28
+                    width: self.height
+                    tooltip_txt: tr._('Pause File Without MDI')
+                    disabled: app.session.state != 'Run' and app.session.state != 'Idle' and app.session.state != 'Hold'
+                    on_release:
+                        self.disabled = True
+                        widget_session(self).controller.toggleFeedholdCommand(app.session.state == 'Hold')
                 BoxLayout:
-                    id: job_controls_bar
-                    spacing: '2dp'
-                    IconButton:
-                        id: pause_file_btn
-                        icon: 'data/suspend.png'
-                        disabled: app.state != 'Run' or not app.playing
-                        tooltip_txt: tr._('Pause File at Next Safe Opportunity and Enable MDI Control')
-                        on_release:
-                            app.root.controller.suspendCommand()
-                    IconButton:
-                        id: abort_file_btn
-                        icon: 'data/abort.png'
-                        icon_size: 24
-                        tooltip_txt: tr._('Abort File Now')
-                        disabled: (app.state != 'Run' and app.state != 'Pause') or not app.playing
-                        on_release:
-                            app.root.abort_file()
-                    Label:
+                    spacing: dp(app.theme.spacing)
+                    WideProgressBar:
+                        id: wpb_margin
                         size_hint_x: None
-                        width: '3dp'
-                    IconButton:
-                        id: feedhold_btn
-                        icon: 'data/feedhold2.png' if app.state == 'Hold' else 'data/feedhold1.png'
-                        icon_size: 24
-                        tooltip_txt: tr._('Pause File Without MDI')
-                        disabled: app.state != 'Run' and app.state != 'Idle' and app.state != 'Hold'
-                        on_release:
-                            self.disabled = True
-                            app.root.controller.toggleFeedholdCommand(app.state == 'Hold')
-                    Label:
+                        width: '25dp'
+                        color: app.theme.map_work_area
+                    WideProgressBar:
+                        id: wpb_zprobe
                         size_hint_x: None
-                        width: '3dp'
-                    BoxLayout:
-                        padding: 0, 0, 0, dp(0.5)
-                        WideProgressBar:
-                            id: wpb_margin
+                        width: '25dp'
+                        color: app.theme.map_zprobe
+                    WideProgressBar:
+                        id: wpb_leveling
+                        size_hint_x: None
+                        width: '25dp'
+                        color: app.theme.map_leveling
+                    PlayProgressBar:
+                        id: wpb_play
+                        color: app.theme.accent
+                        Label:
                             size_hint_x: None
-                            width: '25dp'
-                            color: 0, 0.8, 0, 1
-                        WideProgressBar:
-                            id: wpb_zprobe
-                            size_hint_x: None
-                            width: '25dp'
-                            color: 231/255, 76/255, 60/255, 1
-                        WideProgressBar:
-                            id: wpb_leveling
-                            size_hint_x: None
-                            width: '25dp'
-                            color: 244/255, 208/255, 63/255, 1
-                        PlayProgressBar:
-                            id: wpb_play
-                            Label:
-                                size_hint_x: None
-                                width: '5dp'
-                            Label:
-                                text: root.progress_info
-                                text_size: self.size
-                                halign: 'left'
-                                valign: 'middle'
-                                font_size: '16sp'
-                                color: 240/255, 240/255, 240/255, 1
-
-                    IconButton:
-                        id: estop_btn
-                        icon: 'data/stop.png'
-                        tooltip_txt: tr._('E-Stop')
-                        icon_size: 40
-                        disabled: app.state == 'N/A'
-                        on_release:
-                            app.root.controller.estopCommand()
+                            width: '8dp'
+                        Label:
+                            text: root.progress_info
+                            text_size: self.size
+                            halign: 'left'
+                            valign: 'middle'
+                            font_size: '16sp'
+                            color: app.theme.text
+                            shorten: True
+                            shorten_from: 'right'
+                IconButton:
+                    id: estop_btn
+                    icon: 'data/stop.png'
+                    colored: True
+                    tooltip_txt: tr._('E-Stop')
+                    icon_size: 36
+                    width: self.height
+                    disabled: app.session.state == 'N/A'
+                    on_release:
+                        widget_session(self).controller.estopCommand()
 
     Button:
         id: screen_toggle
@@ -3670,14 +3820,13 @@
         size: '40dp', '100dp'
         pos: root.width - self.width - app.safe_area_padding[2], (root.height - self.height) / 2 + (app.safe_area_padding[3] - app.safe_area_padding[1]) / 2
         text: '<' if root.content.current == 'File' else '>'
-        background_color: 80/255, 80/255, 80/255, 1
         on_release:
-            if app.root.content.current == 'File':\
-            app.root.content.transition.direction = 'left';\
-            app.root.content.current = 'Control'
+            if widget_session(self).content.current == 'File':\
+            widget_session(self).content.transition.direction = 'left';\
+            widget_session(self).content.current = 'Control'
             else:\
-            app.root.content.transition.direction = 'right';\
-            app.root.content.current = 'File'
+            widget_session(self).content.transition.direction = 'right';\
+            widget_session(self).content.current = 'File'
 
 <WCSSettingsPopup>:
     size_hint: 0.95, 0.95
@@ -3691,7 +3840,7 @@
         Label:
             canvas.before:
                 Color:
-                    rgba: 45/255, 45/255, 45/255, 1
+                    rgba: app.theme.panel
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -3720,7 +3869,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size
@@ -3731,7 +3880,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size
@@ -3742,7 +3891,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size
@@ -3753,7 +3902,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size
@@ -3764,7 +3913,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size
@@ -3775,7 +3924,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size
@@ -3786,7 +3935,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size
@@ -3797,7 +3946,7 @@
                     height: '30dp'
                     canvas.before:
                         Color:
-                            rgba: 60/255, 60/255, 60/255, 1
+                            rgba: app.theme.row_strip
                         Rectangle:
                             pos: self.pos
                             size: self.size                
@@ -3819,7 +3968,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g54_y
@@ -3830,7 +3979,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g54_z
@@ -3841,7 +3990,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g54_a
@@ -3852,7 +4001,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g54_r
@@ -3863,7 +4012,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
@@ -3871,7 +4020,7 @@
                     width: '100dp'
                     height: '40dp'
                     on_release: root.clear_wcs_offsets('G54')
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g54_description
@@ -3881,7 +4030,7 @@
                     height: '40dp'
                     input_type: 'text'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.change_wcs_description('G54')
                 
                 # G55 row
@@ -3902,7 +4051,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g55_y
@@ -3913,7 +4062,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g55_z
@@ -3924,7 +4073,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g55_a
@@ -3935,7 +4084,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g55_r
@@ -3946,14 +4095,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G55')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -3964,7 +4113,7 @@
                     height: '40dp'
                     input_type: 'text'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.change_wcs_description('G55')
                 
                 # G56 row
@@ -3985,7 +4134,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g56_y
@@ -3996,7 +4145,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g56_z
@@ -4007,7 +4156,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g56_a
@@ -4018,7 +4167,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g56_r
@@ -4029,14 +4178,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G56')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -4047,7 +4196,7 @@
                     height: '40dp'
                     input_type: 'text'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.change_wcs_description('G56')
                 
                 # G57 row
@@ -4068,7 +4217,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g57_y
@@ -4079,7 +4228,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g57_z
@@ -4090,7 +4239,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g57_a
@@ -4101,7 +4250,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g57_r
@@ -4112,14 +4261,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G57')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -4130,7 +4279,7 @@
                     height: '40dp'
                     input_type: 'text'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.change_wcs_description('G57')
                 
                 # G58 row
@@ -4151,7 +4300,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g58_y
@@ -4162,7 +4311,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g58_z
@@ -4173,7 +4322,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g58_a
@@ -4184,7 +4333,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g58_r
@@ -4195,14 +4344,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G58')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -4213,7 +4362,7 @@
                     height: '40dp'
                     input_type: 'text'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.change_wcs_description('G58')
                 
                 # G59 row
@@ -4234,7 +4383,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_y
@@ -4245,7 +4394,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_z
@@ -4256,7 +4405,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_a
@@ -4267,7 +4416,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_r
@@ -4278,14 +4427,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G59')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -4296,7 +4445,7 @@
                     height: '40dp'
                     input_type: 'text'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.change_wcs_description('G59')
                 
                 # G59.1 row
@@ -4317,7 +4466,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_1_y
@@ -4328,7 +4477,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_1_z
@@ -4339,7 +4488,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_1_a
@@ -4350,7 +4499,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_1_r
@@ -4361,14 +4510,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G59.1')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -4400,7 +4549,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_2_y
@@ -4411,7 +4560,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_2_z
@@ -4422,7 +4571,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_2_a
@@ -4433,7 +4582,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_2_r
@@ -4444,14 +4593,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G59.2')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -4483,7 +4632,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_3_y
@@ -4494,7 +4643,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_3_z
@@ -4505,7 +4654,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_3_a
@@ -4516,7 +4665,7 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 TextInput:
                     id: g59_3_r
@@ -4527,14 +4676,14 @@
                     input_type: 'number'
                     input_filter: 'float'
                     multiline: False
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_text: root.check_for_changes()
                 Button:
                     text: 'Clear'
                     size_hint: (None, None)
                     width: '100dp'
                     height: '40dp'
-                    disabled: app.is_community_firmware == False
+                    disabled: app.session.is_community_firmware == False
                     on_release: root.clear_wcs_offsets('G59.3')
                     on_text: root.check_for_changes()
                 TextInput:
@@ -4586,7 +4735,7 @@
         Label:
             canvas.before:
                 Color:
-                    rgba: 45/255, 45/255, 45/255, 1
+                    rgba: app.theme.panel
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -4641,59 +4790,44 @@
                     helpPath: "https://carvera-community.gitbook.io/docs/controller/features/wcs-rotation"
 
 
-# Solid disabled look (no faded theme atlas / no ghost text): mute bg + text vs enabled row.
-<OpaqueDisabledButton@Button>:
-    color: 1, 1, 1, 1
-    disabled_color: 0.55, 0.55, 0.55, 1
-    background_disabled_normal: 'atlas://data/images/defaulttheme/button'
-    background_disabled_down: 'atlas://data/images/defaulttheme/button_pressed'
-    on_disabled:
-        self.background_color = ((185/255, 185/255, 187/255, 1) if self.disabled else (250/255, 250/255, 250/255, 1))
-    on_parent:
-        self.background_color = ((185/255, 185/255, 187/255, 1) if self.disabled else (250/255, 250/255, 250/255, 1))
-
 <GCodeLineContextMenu>:
     size_hint: None, None
-    size: dp(250), dp(86)
+    size: dp(250), dp(78)
 
     BoxLayout:
         orientation: 'vertical'
         padding: 0
         spacing: 0
         pos_hint:{'top': 1,'right':1}
-        
+
         # Resume playback option
         Button:
             id: resume_option
             text: 'Resume at this line on next run'
+            corner_radii: dp(app.theme.radius_s), dp(app.theme.radius_s), 0, 0
             size_hint_y: None
             height: dp(26)
             font_size: '15sp'
-            background_color: (250/255, 250/255, 250/255, 1)
-            color: (1, 1, 1, 1)
-            pos_hint:{'top': 1,'right':1}
-            disabled: app.root.gcode_cannot_visualise
+            disabled: widget_session(self).gcode_cannot_visualise
             on_press: root.resume_at_line()
-        
+
         # Clear resume at line option
-        OpaqueDisabledButton:
+        Button:
             id: clear_resume_option
             text: 'Clear resume at line'
+            corner_radii: 0, 0, 0, 0
             size_hint_y: None
             height: dp(26)
             font_size: '15sp'
-            pos_hint:{'top': 1,'right':1}
-            disabled: not app.root.coord_popup.cbx_startline.active
+            disabled: not widget_session(self).coord_popup.cbx_startline.active
             on_press: root.clear_resume_at_line()
 
         # Cancel option
         Button:
             id: cancel_option
             text: 'Cancel'
+            corner_radii: 0, 0, dp(app.theme.radius_s), dp(app.theme.radius_s)
             size_hint_y: None
             height: dp(26)
             font_size: '15sp'
-            background_color: (250/255, 250/255, 250/255, 1)
-            color: (1, 1, 1, 1)
-            pos_hint:{'top': 1,'right':1}
-            on_press: root.dismiss() 
+            on_press: root.dismiss()

@@ -27,6 +27,8 @@ from carveracontroller.CNC import (
     is_probe_tools_range,
 )
 from carveracontroller.translation import tr
+from carveracontroller.ui.theme import get_theme, watch_theme
+from carveracontroller.ui.themes import gcode_syntax_colors
 
 # Loads facing_preview_sketch so Factory registers widget name "FacingSketch" for KV before Builder applies rules.
 from . import facing_preview_sketch as _facing_preview_sketch
@@ -99,12 +101,13 @@ def _optional_float(widget, default: float) -> float:
 def _m6_collet_pairs():
     return [
         ("", None),
-        (tr._("3 mm"), 1),
-        (tr._('1/8" (3.175 mm)'), 2),
-        (tr._("4 mm"), 3),
-        (tr._("6 mm"), 4),
-        (tr._('1/4" (6.35 mm)'), 5),
-        (tr._("8 mm"), 6),
+        (tr._("2 mm"), 2.0),
+        (tr._("3 mm"), 3.0),
+        (tr._('1/8" (3.175 mm)'), 3.175),
+        (tr._("4 mm"), 4.0),
+        (tr._("6 mm"), 6.0),
+        (tr._('1/4" (6.35 mm)'), 6.35),
+        (tr._("8 mm"), 8.0),
     ]
 
 
@@ -141,6 +144,7 @@ class FacingWizardPopup(ModalView):
         self._preview_bindings_done = False
         self._preview_bind_attempts = 0
         self._gcode_plain = ""
+        self._stop_syntax_theme = watch_theme(lambda _theme: self._refresh_gcode_preview())
         self._facing_gcode_stale = False
         self._facing_suspend_stale = False
         self._gcode_preview_width_bound = False
@@ -170,9 +174,10 @@ class FacingWizardPopup(ModalView):
             rv = self.ids.rv_gcode_preview
         except Exception:
             return
-        root = App.get_running_app().root
+        app = App.get_running_app()
+        root = getattr(app, "root", None) if app else None
         hl_on = getattr(root, "gcode_highlight_enabled", True)
-        hl_colors = getattr(root, "gcode_highlight_colors", None)
+        hl_colors = gcode_syntax_colors(get_theme())
         raw = self._gcode_plain.replace("\r\n", "\n").replace("\r", "\n")
         if not raw.strip():
             rv.data = []
@@ -244,7 +249,7 @@ class FacingWizardPopup(ModalView):
             size_hint_y=None,
             height=dp(32),
             font_size=dp(12),
-            color=(0.75, 0.76, 0.8, 1),
+            color=get_theme().text_secondary,
             halign="left",
             valign="top",
         )
@@ -307,7 +312,7 @@ class FacingWizardPopup(ModalView):
             size_hint_y=None,
             height=dp(32),
             font_size=dp(12),
-            color=(0.75, 0.76, 0.8, 1),
+            color=get_theme().text_secondary,
             halign="left",
             valign="top",
         )
@@ -596,7 +601,7 @@ class FacingWizardPopup(ModalView):
     def _build_probe_to_facing_transition(self) -> str:
         """
         Tool change after Z probe, before facing.
-        Default: M6 … C1 with optional collet S and optional repeat count R.
+        Default: M6 … C1 with optional collet K and optional repeat count R.
         If any setter offset (X/Y/Z) is given: M6 followed by M491
         """
         self._ensure_wizard_lists()
@@ -608,10 +613,10 @@ class FacingWizardPopup(ModalView):
         except ValueError:
             raise ValueError(tr._("Facing tool T must be a number (e.g. 1, 2, ...)."))
 
-        s_val = None
+        collet = None
         for label, code in self._m6_collet_pairs_list:
             if self.ids.spn_m6_collet.text == label:
-                s_val = code
+                collet = code
                 break
 
         ox = self._opt_float_field(self.ids.txt_m491_x)
@@ -630,8 +635,8 @@ class FacingWizardPopup(ModalView):
                 raise ValueError(tr._("TLO repeats must be at least 1."))
 
         parts = ["M6", "T%d" % t_int]
-        if s_val is not None:
-            parts.append("S%d" % s_val)
+        if collet is not None:
+            parts.append("K%s" % ("%.3f" % collet).rstrip("0").rstrip("."))
 
         if has_setter_offsets:
             parts.append("C0")
@@ -921,7 +926,7 @@ class FacingWizardPopup(ModalView):
         if root.content.current != "File":
             root.content.transition.direction = "right"
             root.content.current = "File"
-        app.show_gcode_ctl_bar = False
+        app.session.show_gcode_ctl_bar = False
         try:
             root.cmd_manager.current = "gcode_cmd_page"
         except Exception:
@@ -939,8 +944,8 @@ class FacingWizardPopup(ModalView):
             root = app.root
             self.dismiss()
             self._switch_to_gcode_viewer_screen()
-            app.selected_local_filename = path
-            app.selected_remote_filename = ""
+            app.session.selected_local_filename = path
+            app.session.selected_remote_filename = ""
             root.progress_popup.progress_value = 0
             root.progress_popup.btn_cancel.disabled = True
             root.progress_popup.progress_text = tr._("Loading file") + "\n%s" % path

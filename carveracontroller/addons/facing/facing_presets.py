@@ -139,7 +139,7 @@ def normalize_preset_data(data: dict[str, Any]) -> dict[str, Any]:
     mc = merged.get("m6_collet")
     if mc is not None:
         try:
-            merged["m6_collet"] = int(mc)
+            merged["m6_collet"] = float(mc)
         except (TypeError, ValueError):
             merged["m6_collet"] = None
 

@@ -70,16 +70,27 @@ class HeightMap:
         name = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         with (directory / f"{name}-{self.job}.csv").open("x", newline="", encoding="utf-8") as out:
             writer = csv.writer(out)
-            writer.writerow(["column", "row", "machine_x_mm", "machine_y_mm", "original_mm", "proposed_mm", "estimated"])
+            writer.writerow(
+                ["column", "row", "machine_x_mm", "machine_y_mm", "original_mm", "proposed_mm", "estimated"]
+            )
             for i, value in enumerate(self.values):
                 x, y = self.position(i)
-                writer.writerow([i % self.nx + 1, i // self.nx + 1, f"{x:.4f}", f"{y:.4f}",
-                                 mm(self.original[i]), mm(value), i in self.estimates])
+                writer.writerow(
+                    [
+                        i % self.nx + 1,
+                        i // self.nx + 1,
+                        f"{x:.4f}",
+                        f"{y:.4f}",
+                        mm(self.original[i]),
+                        mm(value),
+                        i in self.estimates,
+                    ]
+                )
         self.batch = self.changes
 
     def command(self):
         i, value = self.batch[self.verified]
-        return f"M376.6 Q{self.job} R{self.verified + 1} L{len(self.batch)} I{i} V{value}"
+        return f"M377.6 Q{self.job} R{self.verified + 1} L{len(self.batch)} I{i} V{value}"
 
     def acknowledge(self, fields):
         if self.verified >= len(self.batch):

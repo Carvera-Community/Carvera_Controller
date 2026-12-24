@@ -12,7 +12,6 @@ from kivy.utils import get_color_from_hex
 from carveracontroller.pcb_height import mm, units
 from carveracontroller.translation import tr
 
-
 INK = get_color_from_hex("0D1B29")
 MUTED = get_color_from_hex("A7BACC")
 RAMP = [get_color_from_hex(c) for c in ("88A5FF", "67C7ED", "67DEC2", "C5E58A", "FFBE62")]
@@ -41,8 +40,13 @@ class PcbHeatmap(Widget):
         return row * grid.nx + col
 
     def on_touch_down(self, touch):
-        if (self.popup and self.width >= dp(100) and self.height >= dp(120)
-                and self.collide_point(*touch.pos) and not touch.is_mouse_scrolling):
+        if (
+            self.popup
+            and self.width >= dp(100)
+            and self.height >= dp(120)
+            and self.collide_point(*touch.pos)
+            and not touch.is_mouse_scrolling
+        ):
             col = int((touch.x - self.left) // self.cw)
             row = int((touch.y - self.bottom) // self.ch)
             if 0 <= col < self.popup.grid.nx and 0 <= row < self.popup.grid.ny:
@@ -72,12 +76,12 @@ class PcbHeatmap(Widget):
         with self.canvas:
             for row in range(grid.ny):
                 y = self.bottom + self.ch * row + dp(2)
-                self.caption(f"Y{self.cell(0, row) // grid.nx + 1}", self.x + dp(15), y + h/2, sp(13))
+                self.caption(f"Y{self.cell(0, row) // grid.nx + 1}", self.x + dp(15), y + h / 2, sp(13))
                 for col in range(grid.nx):
                     x = self.left + self.cw * col + dp(2)
                     i = self.cell(col, row)
                     if not row:
-                        self.caption(f"X{i % grid.nx + 1}", x + w/2, self.bottom - dp(13), sp(13))
+                        self.caption(f"X{i % grid.nx + 1}", x + w / 2, self.bottom - dp(13), sp(13))
                     t = (values[i] - low) / (high - low) if high != low else 0.5
                     Color(*shade(t))
                     RoundedRectangle(pos=(x, y), size=(w, h), radius=[dp(5)])
@@ -85,21 +89,21 @@ class PcbHeatmap(Widget):
                         Color(1, 1, 1)
                         Line(rounded_rectangle=(x, y, w, h, dp(5)), width=dp(1.6))
                         Color(*INK)
-                        Line(rounded_rectangle=(x+dp(2), y+dp(2), w-dp(4), h-dp(4), dp(4)), width=dp(1.4))
+                        Line(rounded_rectangle=(x + dp(2), y + dp(2), w - dp(4), h - dp(4), dp(4)), width=dp(1.4))
                     if font >= sp(9):
-                        self.caption(f"{values[i]/10000:+.3f}", x + w/2, y + h/2, font, INK, True)
+                        self.caption(f"{values[i] / 10000:+.3f}", x + w / 2, y + h / 2, font, INK, True)
                     if i in grid.estimates or not i:
                         self.caption("E" if i else "R", x + dp(10), y + h - dp(10), sp(11), INK, True)
                     if values[i] != grid.original[i]:
                         Color(*INK)
-                        Ellipse(pos=(x+w-dp(14), y+h-dp(14)), size=(dp(8), dp(8)))
+                        Ellipse(pos=(x + w - dp(14), y + h - dp(14)), size=(dp(8), dp(8)))
             mid = self.center_x + dp(16)
             length = min(dp(235), self.width * 0.36)
             for j in range(80):
-                Color(*shade(j/79 if high != low else 0.5))
-                Rectangle(pos=(mid - length/2 + j*length/80, self.y+dp(8)), size=(length/80+1, dp(9)))
-            self.caption(mm(low), mid-length/2-dp(40), self.y+dp(13), sp(13))
-            self.caption(mm(high), mid+length/2+dp(40), self.y+dp(13), sp(13))
+                Color(*shade(j / 79 if high != low else 0.5))
+                Rectangle(pos=(mid - length / 2 + j * length / 80, self.y + dp(8)), size=(length / 80 + 1, dp(9)))
+            self.caption(mm(low), mid - length / 2 - dp(40), self.y + dp(13), sp(13))
+            self.caption(mm(high), mid + length / 2 + dp(40), self.y + dp(13), sp(13))
 
 
 class PcbMapPopup(ModalView):
@@ -122,8 +126,13 @@ class PcbMapPopup(ModalView):
         self.ids.heatmap.popup = self
         self.heading = run.filename.replace("\\", "/").split("/")[-1]
         self.summary = (
-            f"{run.nx} × {run.ny}     " + tr._("Reference") + f"  {run.reference} → {run.end} mm     "
-            + tr._("Retries") + f"  {run.retries}     " + tr._("Surface rechecks") + f"  {run.rechecks}"
+            f"{run.nx} × {run.ny}     "
+            + tr._("Reference")
+            + f"  {run.reference} → {run.end} mm     "
+            + tr._("Retries")
+            + f"  {run.retries}     "
+            + tr._("Surface rechecks")
+            + f"  {run.rechecks}"
         )
         self.refresh()
 
@@ -170,18 +179,24 @@ class PcbMapPopup(ModalView):
             self.location = tr._("Read only · Update firmware to edit")
         kind = tr._("Estimated") if i in g.estimates else tr._("Original")
         self.reading = kind + f"   {mm(g.original[i])} mm"
-        self.delta = (f"{abs(diff)/10000:.4f} mm " + (tr._("deeper") if diff < 0 else tr._("shallower"))
-                      if diff else tr._("Depth unchanged"))
+        self.delta = (
+            f"{abs(diff) / 10000:.4f} mm " + (tr._("deeper") if diff < 0 else tr._("shallower"))
+            if diff
+            else tr._("Depth unchanged")
+        )
         deeper = max([0] + [g.original[j] - v for j, v in edits])
         self.change_summary = f"{len(edits)} " + tr._("edited")
         if deeper:
-            self.change_summary += "   ·   " + tr._("Up to") + f" {deeper/10000:.4f} mm " + tr._("deeper")
+            self.change_summary += "   ·   " + tr._("Up to") + f" {deeper / 10000:.4f} mm " + tr._("deeper")
         self.notice = tr._("Check for dips, holes and clamp movement before milling.")
         if self.comparing:
             self.notice = tr._("Showing the original readings. Return to the edited map to continue.")
         elif g.batch:
-            self.notice = (tr._("Edits verified. Check the final map before starting the mill.") if g.can_approve
-                           else tr._("Verifying edits") + f"   {g.verified}/{len(g.batch)}")
+            self.notice = (
+                tr._("Edits verified. Check the final map before starting the mill.")
+                if g.can_approve
+                else tr._("Verifying edits") + f"   {g.verified}/{len(g.batch)}"
+            )
         elif edits:
             self.notice = tr._("Sending saves a CSV backup and locks the map for final review. Milling stays paused.")
         locked = self.comparing or not g.editable
