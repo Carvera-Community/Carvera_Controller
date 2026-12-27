@@ -1,0 +1,1 @@
+Rotary jobs no longer clear the WCS rotation when they start. The start job popup warns when the start WCS is rotated and can clear it

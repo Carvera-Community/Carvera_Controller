@@ -1,0 +1,1 @@
+Goto Path Origin goes to the path origin the job starts at, in whichever WCS is active. It went to the lowest X and Y of all WCS together in the active WCS before.
