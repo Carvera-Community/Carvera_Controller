@@ -190,8 +190,8 @@ def test_shortcut_editor_visually_groups_categories_and_renders_keycaps():
     sections = [widget for widget in item._editor_layout.children if isinstance(widget, _CategorySection)]
     headers = [widget for section in sections for widget in section.children if isinstance(widget, _CategoryHeader)]
 
-    assert len(sections) == 3
-    assert len(headers) == 3
+    assert len(sections) == 4
+    assert len(headers) == 4
     assert all(header.height > dp(30) for header in headers)
     assert item._binding_displays["jog_y_positive"].key_labels == ("Down",)
     assert item._binding_displays["jog_y_negative"].key_labels == ("Up",)

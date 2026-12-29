@@ -142,6 +142,7 @@ ACTIONS = (
     ActionDefinition("open_settings", "Open Settings", "Global", "global", KeyChord(",", ("primary",))),
     ActionDefinition("open_mdi", "Open / Focus MDI", "Global", "global", KeyChord("m", ("ctrl",))),
     ActionDefinition("open_gcode", "Open / Focus G-Code", "Global", "global", KeyChord("g", ("ctrl",))),
+    ActionDefinition("open_control", "Open Control Page", "Global", "global", KeyChord("h", ("ctrl",))),
     ActionDefinition("open_file_browser", "Open File Browser", "Global", "global", KeyChord("o", ("ctrl",))),
     ActionDefinition(
         "toggle_keyboard_jogging",
@@ -151,6 +152,11 @@ ACTIONS = (
         KeyChord("j", ("ctrl",)),
     ),
     ActionDefinition("switch_jog_mode", "Switch Jog Mode", "Global", "global", KeyChord("k", ("ctrl",))),
+    ActionDefinition("pause_resume_job", "Pause / Resume Job", "Job", "global", None),
+    ActionDefinition("toggle_feed_hold", "Toggle Feed Hold", "Job", "global", None),
+    ActionDefinition("feed_override_increase", "Increase Feed Override", "Job", "global", None),
+    ActionDefinition("feed_override_decrease", "Decrease Feed Override", "Job", "global", None),
+    ActionDefinition("feed_override_reset", "Reset Feed Override", "Job", "global", None),
     ActionDefinition("jog_x_positive", "Jog X+", "Jogging", "jogging", KeyChord("right")),
     ActionDefinition("jog_x_negative", "Jog X−", "Jogging", "jogging", KeyChord("left")),
     ActionDefinition("jog_y_positive", "Jog Y+", "Jogging", "jogging", KeyChord("down")),
@@ -159,13 +165,34 @@ ACTIONS = (
     ActionDefinition("jog_z_negative", "Jog Z−", "Jogging", "jogging", KeyChord("pagedown")),
     ActionDefinition("jog_a_positive", "Jog A+", "Jogging", "jogging", None),
     ActionDefinition("jog_a_negative", "Jog A−", "Jogging", "jogging", None),
+    ActionDefinition("jog_speed_increase", "Increase Jog Speed", "Jogging", "jogging", KeyChord("right", ("shift",))),
+    ActionDefinition("jog_speed_decrease", "Decrease Jog Speed", "Jogging", "jogging", KeyChord("left", ("shift",))),
+    ActionDefinition("step_xy_increase", "Increase X/Y Step Size", "Jogging", "jogging", KeyChord("up", ("shift",))),
+    ActionDefinition("step_xy_decrease", "Decrease X/Y Step Size", "Jogging", "jogging", KeyChord("down", ("shift",))),
+    ActionDefinition("step_z_increase", "Increase Z Step Size", "Jogging", "jogging", KeyChord("pageup", ("shift",))),
+    ActionDefinition("step_z_decrease", "Decrease Z Step Size", "Jogging", "jogging", KeyChord("pagedown", ("shift",))),
+    ActionDefinition("step_a_increase", "Increase A Step Size", "Jogging", "jogging", KeyChord("home", ("shift",))),
+    ActionDefinition("step_a_decrease", "Decrease A Step Size", "Jogging", "jogging", KeyChord("end", ("shift",))),
     ActionDefinition("mdi_send", "Send Command", "MDI", "mdi", KeyChord("enter", ("ctrl",))),
     ActionDefinition("mdi_newline", "Insert New Line", "MDI", "mdi", KeyChord("enter")),
 )
 ACTION_BY_ID = {action.action_id: action for action in ACTIONS}
+# Jogging actions that change a jog setting instead of moving the machine.
+JOG_SETTING_ACTIONS = frozenset(
+    {
+        "jog_speed_increase",
+        "jog_speed_decrease",
+        "step_xy_increase",
+        "step_xy_decrease",
+        "step_z_increase",
+        "step_z_decrease",
+        "step_a_increase",
+        "step_a_decrease",
+    }
+)
 BINDING_GROUPS = tuple(
     (category, tuple(action.action_id for action in ACTIONS if action.category == category))
-    for category in ("Global", "Jogging", "MDI")
+    for category in ("Global", "Job", "Jogging", "MDI")
 )
 
 
@@ -274,6 +301,22 @@ def _contexts_overlap(first: str, second: str) -> bool:
     return first == second or "global" in (first, second)
 
 
+def _unbind_defaults_taken_by(saved: dict[str, KeyChord | None]) -> None:
+    """Unbind actions missing from a saved map whose default chord the user already assigned.
+
+    Otherwise an action added by an update could conflict with a saved binding,
+    and the whole customised map would be discarded.
+    """
+    assigned = [(ACTION_BY_ID[action_id].context, chord) for action_id, chord in saved.items() if chord is not None]
+    for action in ACTIONS:
+        if action.action_id in saved or action.default is None:
+            continue
+        if any(
+            _contexts_overlap(action.context, context) and action.default.matches(chord) for context, chord in assigned
+        ):
+            saved[action.action_id] = None
+
+
 class ShortcutBindings:
     """Resolved shortcut map with sparse, forward-compatible persistence."""
 
@@ -313,6 +356,7 @@ class ShortcutBindings:
                     parsed[action_id] = None if value is None else KeyChord.from_dict(value)
                 except (TypeError, ValueError) as exc:
                     logger.warning("Ignoring invalid keyboard shortcut %s: %s", action_id, exc)
+            _unbind_defaults_taken_by(parsed)
             bindings = cls(parsed, invert_y_axis_jogging=invert_y_axis_jogging)
             for action in ACTIONS:
                 chord = bindings.binding_for(action.action_id)

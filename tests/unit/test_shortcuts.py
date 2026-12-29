@@ -4,6 +4,7 @@ import pytest
 
 from carveracontroller.addons.keyboard_shortcuts.bindings import (
     ACTION_BY_ID,
+    BINDING_GROUPS,
     KeyChord,
     ShortcutBindings,
     chord_from_event,
@@ -97,12 +98,53 @@ def test_unknown_actions_are_ignored_for_forward_compatibility():
 
 
 def test_conflicting_persisted_config_falls_back_to_defaults():
-    raw = '{"version":1,"bindings":{"open_start_job":{"key":"f1","modifiers":[]}}}'
+    raw = (
+        '{"version":1,"bindings":{'
+        '"open_start_job":{"key":"f2","modifiers":[]},'
+        '"open_online_docs":{"key":"f2","modifiers":[]}'
+        "}}"
+    )
 
     bindings = ShortcutBindings.from_json(raw)
 
     assert bindings.binding_for("open_start_job") is None
     assert bindings.binding_for("open_online_docs") == KeyChord("f1")
+
+
+def test_saved_binding_wins_over_the_default_of_an_action_added_later():
+    raw = (
+        '{"version":1,"bindings":{'
+        '"jog_a_positive":{"key":"home","modifiers":["shift"]},'
+        '"open_start_job":{"key":"h","modifiers":["ctrl"]}'
+        "}}"
+    )
+
+    bindings = ShortcutBindings.from_json(raw)
+
+    assert bindings.binding_for("jog_a_positive") == KeyChord("home", ("shift",))
+    assert bindings.binding_for("step_a_increase") is None
+    assert bindings.binding_for("open_start_job") == KeyChord("h", ("ctrl",))
+    assert bindings.binding_for("open_control") is None
+    assert bindings.binding_for("step_a_decrease") == KeyChord("end", ("shift",))
+
+
+def test_job_actions_have_their_own_category_and_are_unbound():
+    actions = dict(BINDING_GROUPS)["Job"]
+    assert actions == (
+        "pause_resume_job",
+        "toggle_feed_hold",
+        "feed_override_increase",
+        "feed_override_decrease",
+        "feed_override_reset",
+    )
+    assert all(ShortcutBindings().binding_for(action_id) is None for action_id in actions)
+
+
+def test_defaults_do_not_conflict():
+    bindings = ShortcutBindings()
+    for action_id in ACTION_BY_ID:
+        chord = bindings.binding_for(action_id)
+        assert chord is None or bindings.conflict_for(action_id, chord) is None
 
 
 def test_invalid_persisted_action_does_not_discard_valid_overrides():
