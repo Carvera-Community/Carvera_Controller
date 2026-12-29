@@ -136,9 +136,19 @@ class _ShortcutChordDisplay(AnchorLayout):
         )
         self._content.bind(minimum_width=self._content.setter("width"))
         self.add_widget(self._content)
-        self.set_chord(chord)
+        self._chord = chord
+        self._rebuild(chord)
 
     def set_chord(self, chord) -> None:
+        # The editor refreshes every row on each change. Discarded keycaps are
+        # only freed by a full garbage collection, which can freeze the UI for
+        # seconds once enough of them pile up, so keep unchanged rows as they are.
+        if chord == self._chord:
+            return
+        self._chord = chord
+        self._rebuild(chord)
+
+    def _rebuild(self, chord) -> None:
         self._content.clear_widgets()
         self._keycaps = []
         if chord is None:

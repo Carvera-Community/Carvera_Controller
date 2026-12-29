@@ -229,6 +229,33 @@ def test_shortcut_keycap_width_settles_without_layout_feedback():
     assert all(width < dp(100) for width in settled_widths)
 
 
+def test_shortcut_change_only_rebuilds_the_affected_row():
+    _panel, item, _config = _make_panel("keyboard_shortcuts", SettingKeyboardShortcuts, "", {})
+    displays = item._binding_displays
+    widgets = {action_id: list(display._content.children) for action_id, display in displays.items()}
+
+    def changed_rows():
+        changed = set()
+        for action_id, display in displays.items():
+            children = list(display._content.children)
+            if children != widgets[action_id]:
+                changed.add(action_id)
+                widgets[action_id] = children
+        return changed
+
+    item._assign("open_mdi", KeyChord("f9"))
+    assert changed_rows() == {"open_mdi"}
+    assert displays["open_mdi"].key_labels == ("F9",)
+
+    item._assign("open_mdi", None)
+    assert changed_rows() == {"open_mdi"}
+    assert displays["open_mdi"].key_labels == ()
+
+    item._reset("open_mdi")
+    assert changed_rows() == {"open_mdi"}
+    assert displays["open_mdi"].key_labels == ("Ctrl", "M")
+
+
 def test_shortcut_capture_waits_for_non_modifier_key():
     _panel, item, _config = _make_panel("keyboard_shortcuts", SettingKeyboardShortcuts, "", {})
     button = SimpleNamespace(text="")
