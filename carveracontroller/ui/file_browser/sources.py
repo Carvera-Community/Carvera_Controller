@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import shutil
 import sys
@@ -442,6 +443,16 @@ def _sort_entries(entries: list[dict], sort_key: str, reverse: bool) -> list[dic
     return sorted(entries, key=lambda item: item.get(key, 0), reverse=reverse)
 
 
+def matches_search(name: str, keyword: str) -> bool:
+    """Case-insensitive name search: a substring, or a whole-name pattern if it has ``*`` or ``?``."""
+    needle = (keyword or "").strip().lower()
+    name = name.lower()
+    if "*" in needle or "?" in needle:
+        # Only * and ? are wildcards; escape [ so names with brackets match literally.
+        return fnmatch.fnmatchcase(name, needle.replace("[", "[[]"))
+    return needle in name
+
+
 def group_and_sort_entries(
     entries: list[dict],
     *,
@@ -460,14 +471,13 @@ def group_and_sort_entries(
     selected = {os.path.normpath(p) for p in (selected_paths or []) if p}
     highlight = os.path.normpath(highlight_path) if highlight_path else ""
     current_job = os.path.normpath(current_job_path) if current_job_path else ""
-    needle = (keyword or "").strip().lower()
 
     filtered: list[dict] = []
     for entry in entries:
         name = entry.get("name") or ""
         if firmware_mode and not entry.get("is_dir") and Path(name).suffix.lower() != ".bin":
             continue
-        if needle and needle not in name.lower():
+        if not matches_search(name, keyword):
             continue
         filtered.append(entry)
 
