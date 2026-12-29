@@ -1885,12 +1885,34 @@ class MakeraConfigPanel(SettingsWithSidebar):
             root.open_setting_default_confirm_popup()
 
 
+def item_at_offset(items, index, offset):
+    """Return the item `offset` places from `index`, or None past either end."""
+    target = index + offset
+    return items[target] if 0 <= target < len(items) else None
+
+
+class JogSpeedOption(Button):
+    """One jog speed in mm/min. 0 matches the last used feed."""
+
+    speed = NumericProperty(0)
+
+
 class JogSpeedDropDown(ToolTipDropDown):
     def __init__(self, controller, **kwargs):
         super().__init__(**kwargs)
         self.controller = controller
 
-    pass
+    def choose(self, option):
+        self.controller.jog_speed = option.speed
+        self.select(option.text)
+
+    def step(self, offset):
+        """Choose the option `offset` places down the list, stopping at both ends."""
+        options = self.container.children[::-1]
+        speeds = [option.speed for option in options]
+        option = item_at_offset(options, speeds.index(self.controller.jog_speed), offset)
+        if option is not None:
+            self.choose(option)
 
 
 class XDropDown(ToolTipDropDown):
@@ -4094,6 +4116,12 @@ class MachineSession(RelativeLayout):
         self.cmd_manager.current = "gcode_cmd_page"
         self.manual_cmd.focus = False
 
+    def open_control(self):
+        self.content.transition.direction = "left"
+        self.content.current = "Control"
+        # Jogging shortcuts are ignored while a text input has focus.
+        self.manual_cmd.focus = False
+
     def can_send_mdi_command(self):
         return self.state in ("Idle", "Pause") or str(self.allow_mdi_while_machine_running).lower() in ("1", "true")
 
@@ -4128,6 +4156,47 @@ class MachineSession(RelativeLayout):
             self.controller.resumeCommand()
         else:
             self.open_start_job_popup()
+
+    def toggle_job_pause(self):
+        """Pause the running job, or resume a paused one. Return whether either applied."""
+        if self.state == "Pause":
+            # Resuming starts motion, so not from behind a popup.
+            if self._is_popup_open():
+                return False
+            self.controller.resumeCommand()
+            return True
+        if self.state == "Run" and self.playing:
+            self.controller.suspendCommand()
+            return True
+        return False
+
+    def toggle_feed_hold(self):
+        """Hold the machine, or release the hold. Return whether either applied."""
+        holding = self.state == "Hold"
+        if not holding and self.state not in ("Run", "Idle"):
+            return False
+        # Releasing starts motion, so not from behind a popup. Holding always works.
+        if holding and self._is_popup_open():
+            return False
+        self.controller.toggleFeedholdCommand(holding)
+        return True
+
+    def adjust_feed_override(self, offset):
+        """Add `offset` percentage points to the feed override, or reset it when None."""
+        if self.state not in ("Idle", "Run") or self._is_popup_open():
+            return False
+        # The slider only follows the machine while its drop-down is open. Start from the
+        # value the machine reports, unless a recent request has yet to show up there.
+        requested_at, requested = self.control_list["feedrate_scale"]
+        current = requested if time.time() - requested_at <= 3 else self._cnc_source().get("OvFeed", 100)
+        slider = self.feed_drop_down.scale_slider
+        value = 100 if offset is None else max(slider.min, min(slider.max, current + offset))
+        if value != current:
+            self.update_control("feedrate_scale", value)
+        if slider.value != value:
+            slider.set_flag = True  # already requested above
+            slider.value = value
+        return True
 
     def send_bug_report(self):
         webbrowser.open("https://github.com/Carvera-Community/Carvera_Controller/issues/new")
@@ -10360,6 +10429,22 @@ class MachineSession(RelativeLayout):
         command = commands.get(action_id)
         if command is not None:
             self.controller.jog(command)
+
+    def adjust_jog_setting(self, action_id):
+        """Move the jog speed or a step size to the next larger or smaller choice."""
+        setting, direction = action_id.rsplit("_", 1)
+        # The choices are listed from the largest to the smallest.
+        offset = -1 if direction == "increase" else 1
+        if setting == "jog_speed":
+            self.jog_speed_drop_down.step(offset)
+            return
+        if self.controller.jog_mode == Controller.JOG_MODE_CONTINUOUS:
+            # Step sizes are unused, and their spinners disabled, in this mode.
+            return
+        spinner = getattr(self, setting)
+        value = item_at_offset(spinner.values, spinner.values.index(spinner.text), offset)
+        if value is not None:
+            spinner.text = value
 
     def _theme_editor(self):
         """The theme editor, once the settings popup has built that page."""

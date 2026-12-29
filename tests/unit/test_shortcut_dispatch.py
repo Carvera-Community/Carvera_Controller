@@ -11,7 +11,7 @@ from carveracontroller.addons.cmm_workbench.ui.CMMWorkbenchPopup import JogCMMWo
 from carveracontroller.addons.keyboard_shortcuts.bindings import KeyChord, ShortcutBindings
 from carveracontroller.addons.keyboard_shortcuts.manager import ShortcutManager
 from carveracontroller.Controller import Controller
-from carveracontroller.main import MachineSession, batch_percents, format_byte_count
+from carveracontroller.main import JogSpeedDropDown, MachineSession, batch_percents, format_byte_count
 from carveracontroller.Utils import digitize_v
 
 
@@ -21,11 +21,13 @@ def _root():
     root.keyboard_jog_control = True
     root.is_jogging_enabled = Mock(return_value=True)
     root.perform_keyboard_jog = Mock()
+    root.adjust_jog_setting = Mock()
     root.open_online_docs = Mock()
     root.open_start_job_popup = Mock()
     root.open_file_browser = Mock(return_value=True)
     root.open_mdi = Mock()
     root.open_gcode = Mock()
+    root.open_control = Mock()
     root.toggle_keyboard_jog_control = Mock(return_value=True)
     root.toggle_jog_mode = Mock(return_value=True)
     root._is_popup_open = Mock(return_value=False)
@@ -912,6 +914,191 @@ def test_open_gcode_switches_to_the_file_tab_and_unfocuses_mdi():
     assert content.current == "File"
     assert cmd_manager.current == "gcode_cmd_page"
     assert root.manual_cmd.focus is False
+
+
+def test_open_control_switches_to_the_control_page_and_unfocuses_mdi():
+    root = SimpleNamespace(
+        content=SimpleNamespace(transition=SimpleNamespace(direction=""), current="File"),
+        manual_cmd=SimpleNamespace(focus=True),
+    )
+
+    MachineSession.open_control(root)
+
+    assert root.content.current == "Control"
+    assert root.manual_cmd.focus is False
+
+
+def test_open_control_shortcut_is_blocked_by_popups():
+    manager = _manager()
+    assert manager.on_key_down(None, ord("h"), 0, "h", ["ctrl"]) is True
+    manager.on_key_up(None, ord("h"))
+    manager.root._is_popup_open.return_value = True
+    assert manager.on_key_down(None, ord("h"), 0, "h", ["ctrl"]) is False
+    manager.root.open_control.assert_called_once_with()
+
+
+def test_jog_setting_shortcut_changes_one_step_per_press_without_moving():
+    manager = _manager()
+
+    assert manager.on_key_down(None, 273, 0, "", ["shift"]) is True
+    assert manager.on_key_down(None, 273, 0, "", ["shift"]) is True
+    assert manager.on_key_up(None, 273) is True
+
+    manager.root.adjust_jog_setting.assert_called_once_with("step_xy_increase")
+    manager.root.perform_keyboard_jog.assert_not_called()
+    manager.root.controller.stopContinuousJog.assert_not_called()
+
+
+def test_jog_setting_shortcut_needs_keyboard_jogging():
+    manager = _manager()
+    manager.root.keyboard_jog_control = False
+
+    assert manager.on_key_down(None, 273, 0, "", ["shift"]) is False
+    manager.root.adjust_jog_setting.assert_not_called()
+
+
+@pytest.mark.parametrize("setting", ["step_xy", "step_z", "step_a"])
+def test_step_size_shortcuts_stop_at_both_ends(setting):
+    spinner = SimpleNamespace(text="1", values=["10", "1", "0.1"])
+    root = SimpleNamespace(controller=SimpleNamespace(jog_mode=Controller.JOG_MODE_STEP), **{setting: spinner})
+
+    seen = []
+    for direction in ("increase", "increase", "decrease", "decrease", "decrease"):
+        MachineSession.adjust_jog_setting(root, f"{setting}_{direction}")
+        seen.append(spinner.text)
+    assert seen == ["10", "10", "1", "0.1", "0.1"]
+
+    root.controller.jog_mode = Controller.JOG_MODE_CONTINUOUS
+    MachineSession.adjust_jog_setting(root, f"{setting}_increase")
+    assert spinner.text == "0.1"
+
+
+def test_jog_speed_shortcuts_follow_the_list_and_stop_at_both_ends():
+    controller = SimpleNamespace(jog_speed=2000)
+    options = [SimpleNamespace(speed=speed, text=str(speed)) for speed in (0, 10000, 2000, 1200)]
+    # Kivy stores children in reverse order.
+    drop_down = SimpleNamespace(controller=controller, container=SimpleNamespace(children=options[::-1]), select=Mock())
+    drop_down.choose = lambda option: JogSpeedDropDown.choose(drop_down, option)
+    drop_down.step = lambda offset: JogSpeedDropDown.step(drop_down, offset)
+    root = SimpleNamespace(jog_speed_drop_down=drop_down)
+
+    seen = []
+    for direction in ("decrease", "decrease", "increase", "increase", "increase", "increase"):
+        MachineSession.adjust_jog_setting(root, f"jog_speed_{direction}")
+        seen.append(controller.jog_speed)
+    assert seen == [1200, 1200, 2000, 10000, 0, 0]
+    drop_down.select.assert_called_with("0")
+
+
+@pytest.mark.parametrize(
+    ("action_id", "method", "args"),
+    [
+        ("pause_resume_job", "toggle_job_pause", ()),
+        ("toggle_feed_hold", "toggle_feed_hold", ()),
+        ("feed_override_increase", "adjust_feed_override", (10,)),
+        ("feed_override_decrease", "adjust_feed_override", (-10,)),
+        ("feed_override_reset", "adjust_feed_override", (None,)),
+    ],
+)
+def test_job_shortcuts_dispatch_once_bound(action_id, method, args):
+    manager = _manager()
+    handler = Mock(return_value=True)
+    setattr(manager.root, method, handler)
+    manager.bindings.assign(action_id, KeyChord("f5"))
+
+    assert manager.on_key_down(None, 286, 0, "", []) is True
+    handler.assert_called_once_with(*args)
+
+
+@pytest.mark.parametrize(
+    ("state", "playing", "popup", "sent"),
+    [
+        ("Run", True, False, "suspend"),
+        ("Run", True, True, "suspend"),
+        ("Run", False, False, None),
+        ("Pause", True, False, "resume"),
+        ("Pause", True, True, None),
+        ("Idle", False, False, None),
+        ("Alarm", False, False, None),
+    ],
+)
+def test_job_pause_toggle(state, playing, popup, sent):
+    controller = SimpleNamespace(suspendCommand=Mock(), resumeCommand=Mock())
+    root = SimpleNamespace(state=state, playing=playing, controller=controller, _is_popup_open=lambda: popup)
+
+    assert MachineSession.toggle_job_pause(root) is (sent is not None)
+    assert controller.suspendCommand.call_count == (sent == "suspend")
+    assert controller.resumeCommand.call_count == (sent == "resume")
+
+
+@pytest.mark.parametrize(
+    ("state", "popup", "holding"),
+    [
+        ("Run", False, False),
+        ("Run", True, False),
+        ("Idle", False, False),
+        ("Hold", False, True),
+        ("Hold", True, None),
+        ("Pause", False, None),
+        ("N/A", False, None),
+    ],
+)
+def test_feed_hold_toggle(state, popup, holding):
+    controller = SimpleNamespace(toggleFeedholdCommand=Mock())
+    root = SimpleNamespace(state=state, controller=controller, _is_popup_open=lambda: popup)
+
+    assert MachineSession.toggle_feed_hold(root) is (holding is not None)
+    assert [call.args for call in controller.toggleFeedholdCommand.call_args_list] == (
+        [] if holding is None else [(holding,)]
+    )
+
+
+def _feed_root(reported, state="Run", popup=False):
+    root = SimpleNamespace(
+        state=state,
+        control_list={"feedrate_scale": [0.0, 100]},
+        feed_drop_down=SimpleNamespace(scale_slider=SimpleNamespace(min=10, max=300, value=100, set_flag=False)),
+        _cnc_source=lambda: {"OvFeed": reported},
+        _is_popup_open=lambda: popup,
+    )
+    root.update_control = lambda name, value: MachineSession.update_control(root, name, value)
+    return root
+
+
+def test_feed_override_starts_from_the_machine_value_and_accumulates():
+    root = _feed_root(150)
+
+    seen = []
+    for offset in (10, 10, -10, None):
+        assert MachineSession.adjust_feed_override(root, offset) is True
+        seen.append(root.control_list["feedrate_scale"][1])
+    assert seen == [160, 170, 160, 100]
+    assert root.feed_drop_down.scale_slider.value == 100
+
+
+def test_feed_override_reset_works_when_the_slider_is_stale():
+    root = _feed_root(150)
+
+    assert MachineSession.adjust_feed_override(root, None) is True
+
+    assert root.control_list["feedrate_scale"][0] > 0
+    assert root.control_list["feedrate_scale"][1] == 100
+
+
+@pytest.mark.parametrize(("reported", "offset"), [(300, 10), (10, -10), (100, None)])
+def test_feed_override_sends_nothing_when_already_at_the_target(reported, offset):
+    root = _feed_root(reported)
+
+    assert MachineSession.adjust_feed_override(root, offset) is True
+    assert root.control_list["feedrate_scale"][0] == 0.0
+
+
+@pytest.mark.parametrize(("state", "popup"), [("N/A", False), ("Hold", False), ("Run", True)])
+def test_feed_override_is_blocked_when_the_menu_would_be(state, popup):
+    root = _feed_root(100, state, popup)
+
+    assert MachineSession.adjust_feed_override(root, 10) is False
+    assert root.control_list["feedrate_scale"][0] == 0.0
 
 
 def test_toggle_jog_mode_matches_the_jog_mode_button_availability():
