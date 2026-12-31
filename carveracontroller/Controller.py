@@ -523,14 +523,19 @@ class Controller:
         auto_level_offsets=None,
         upcoming_tool=0,
         plan=None,
+        pcb_job=None,
+        pcb_adaptive=False,
     ):
         """
         plan: the M495 moves per WCS from autoProbePlan(). Without it, M495 works from the
         program extents in the active WCS.
         """
+        pcb_options = f"Q{pcb_job}U{3 if pcb_adaptive else 2}" if pcb_job and leveling else ""
         if plan is not None:
             # also without any of them, the plan selects its start WCS
-            self._autoCommandPlan(margin, zprobe, leveling, goto_origin, i, j, h, buffer, upcoming_tool, plan)
+            self._autoCommandPlan(
+                margin, zprobe, leveling, goto_origin, i, j, h, buffer, upcoming_tool, plan, pcb_options
+            )
             return
         if not (margin or zprobe or leveling or goto_origin):
             return
@@ -567,6 +572,7 @@ class Controller:
                 j,
                 h,
             )
+            cmd += pcb_options
         if goto_origin:
             cmd = cmd + "P1"
             # Include the first tool number so firmware can do tool change/TLO before going to origin
@@ -577,7 +583,9 @@ class Controller:
             cmd = "buffer " + cmd
         self.executeCommand(cmd)
 
-    def _autoCommandPlan(self, margin, zprobe, leveling, goto_origin, i, j, h, buffer, upcoming_tool, plan):
+    def _autoCommandPlan(
+        self, margin, zprobe, leveling, goto_origin, i, j, h, buffer, upcoming_tool, plan, pcb_options
+    ):
         start, probe_wcs = plan["start"], plan["probe_wcs"]
         if not buffer:
             # Sent directly, M495 runs in the background while the firmware takes the next M495 or WCS
@@ -590,7 +598,9 @@ class Controller:
                 xmin, xmax, ymin, ymax = (round(value, 4) + 0.0 for value in self.marginBox(plan))
                 self.executeCommand("M495 X%gY%gC%gD%g" % (xmin, ymin, xmax, ymax))
             if zprobe or leveling or goto_origin:
-                self.executeCommand(self._m495Command(zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan))
+                self.executeCommand(
+                    self._m495Command(zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan, pcb_options)
+                )
             return
         prefix = "buffer "
         if margin:
@@ -605,7 +615,9 @@ class Controller:
             return
         # M495 stores the Z probe in the active WCS
         self.executeCommand(prefix + probe_wcs)
-        self.executeCommand(prefix + self._m495Command(zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan))
+        self.executeCommand(
+            prefix + self._m495Command(zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan, pcb_options)
+        )
         if probe_wcs != start:
             # the job starts in its start WCS
             self.executeCommand(prefix + start)
@@ -632,7 +644,7 @@ class Controller:
             max(y for _x, y in points),
         ]
 
-    def _m495Command(self, zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan):
+    def _m495Command(self, zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan, pcb_options=""):
         """The M495 for Z probe, leveling and the go to path origin of a plan, in its probe WCS."""
         # rounded, so that %g never writes an exponent from a rotation, its e would be read as a word
         path_x, path_y = round(plan["path"][0], 4), round(plan["path"][1], 4)
@@ -642,6 +654,7 @@ class Controller:
             cmd = cmd + "O%gF%g" % (round(plan["zprobe"][0] - path_x, 4), round(plan["zprobe"][1] - path_y, 4))
         if leveling:
             cmd = cmd + "A%gB%gI%dJ%dH%d" % (round(plan["leveling"][2], 4), round(plan["leveling"][3], 4), i, j, h)
+            cmd += pcb_options
         if goto_origin:
             cmd = cmd + "P1"
             # Include the first tool number so firmware can do tool change/TLO before going to origin
@@ -1089,8 +1102,10 @@ class Controller:
     def resumeCommand(self):
         self.executeCommand("resume\n")
 
-    def playCommand(self, filename, has_ocodes=False):
+    def playCommand(self, filename, has_ocodes=False, pcb_job=None):
         flag = " -O" if has_ocodes else ""
+        if pcb_job:
+            flag += f" -Q{pcb_job}"
         play_command = "play %s%s\n" % (filename.replace(" ", "\x01"), flag)
         if "\\" in filename:
             play_command = "play %s%s\n" % ("/".join(filename.split("\\")).replace(" ", "\x01"), flag)
