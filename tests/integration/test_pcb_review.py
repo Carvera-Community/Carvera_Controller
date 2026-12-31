@@ -60,9 +60,11 @@ def test_missing_firmware_response(job, monkeypatch):
     root.play("/sd/copper.nc", None, True)
     run = root._pcb_run
     root._pcb_line(0, "PCB READY 0")
+    root._pcb_line(0, f"PCB READY {run.job} R2")  # Older queue guards reject WCS selection.
+    assert not run.ready
     root._pcb_timeout(run, 5)
-    root._pcb_line(0, f"PCB READY {run.job} R2")
-    assert sent == [f"M377 Q{run.job} R2"]
+    root._pcb_line(0, f"PCB READY {run.job} R2 W1")
+    assert sent == [f"M377 Q{run.job} R2 W1"]
     assert root._pcb_run is None
 
 
@@ -72,8 +74,8 @@ def test_review(job, decision, monkeypatch):
     monkeypatch.setattr(root, "show_message_popup", lambda *_: None)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    assert sent == [f"M377 Q{token} R2"]
-    dispatch_serial_line(0, f"PCB READY {token} R2", session=root)
+    assert sent == [f"M377 Q{token} R2 W1"]
+    dispatch_serial_line(0, f"PCB READY {token} R2 W1", session=root)
     pump_frames(2)
     assert any(f"Q{token}" in line and "M495" in line for line in sent)
     assert sent[-1].endswith(f" -Q{token}\n")
@@ -109,7 +111,7 @@ def test_abort_during_synchronous_probe(job, monkeypatch):
     monkeypatch.setattr(root.controller, "executeRealtime", sent.append)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    root._pcb_line(0, f"PCB READY {token} R2")
+    root._pcb_line(0, f"PCB READY {token} R2 W1")
     root.abort_file()
     assert sent[-1] == 0x18
     assert root._pcb_run is None
@@ -120,7 +122,7 @@ def test_stale_or_duplicate_points(job, monkeypatch):
     monkeypatch.setattr(root, "show_message_popup", lambda *_: None)
     root.play("/sd/copper.nc", None, True)
     run = root._pcb_run
-    root._pcb_line(0, f"PCB READY {run.job} R2")
+    root._pcb_line(0, f"PCB READY {run.job} R2 W1")
     root._pcb_line(0, "PCB POINT 0 0 0.5")
     assert not run.points
     root._pcb_line(0, f"PCB POINT {run.job} 0 0.0")
@@ -150,7 +152,7 @@ def start_repair(job, estimate="0.1925"):
     token = root._pcb_run.job
     root._pcb_line(0, f"PCB READY {token}")  # older firmware cannot hold for recovery
     assert len(sent) == 1
-    root._pcb_line(0, f"PCB READY {token} R2")
+    root._pcb_line(0, f"PCB READY {token} R2 W1")
     assert any(f"Q{token}U3" in line and "M495" in line for line in sent)
     dispatch_serial_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 -0.7050 {estimate}", session=root)
     pump_frames(3)
@@ -213,7 +215,7 @@ def start_miss(job, adaptive=True):
     token = root._pcb_run.job
     root._pcb_line(0, f"PCB READY {token} R1")
     assert len(sent) == 1
-    root._pcb_line(0, f"PCB READY {token} R2")
+    root._pcb_line(0, f"PCB READY {token} R2 W1")
     assert any(f"Q{token}U{3 if adaptive else 2}" in line for line in sent)
     root._pcb_line(0, f"PCB MISS {token} 20 1 -346.767 -173.818 20")
     popup = root._pcb_popup
@@ -306,7 +308,7 @@ def test_rejected_transcript_is_a_real_halt(job, monkeypatch, reason, seconds):
     root.coord_config["leveling"].update(x_points=5, y_points=5)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    receive_wire(root, f"PCB READY {token} R2\nok\nG32Q{token}R1X0Y0A79.214B49.214I5J5H5.000")
+    receive_wire(root, f"PCB READY {token} R2 W1\nok\nG32Q{token}R1X0Y0A79.214B49.214I5J5H5.000")
     receive_wire(root, f"PCB grid X-346.767 Y-173.818 raw {reason}")
     assert root._pcb_popup is None and root._pcb_run is not None
     receive_wire(
@@ -363,7 +365,7 @@ def test_invalidated_miss_cannot_send(job, monkeypatch, mode):
     monkeypatch.setattr("carveracontroller.pcb_review.secrets.randbelow", lambda n: (token - 99999) % n)
     root.play("/sd/copper.nc", None, True)
     assert root._pcb_run.job != token
-    receive_wire(root, f"PCB READY {token} R2\nPCB MISS {token} 20 3 -346.767 -173.818 20")
+    receive_wire(root, f"PCB READY {token} R2 W1\nPCB MISS {token} 20 3 -346.767 -173.818 20")
     popup.cancel()
     assert not root._pcb_run.ready and root._pcb_popup is None
     assert len(sent) == len(before) + 1
@@ -382,7 +384,7 @@ def test_c1_firmware_to_popup(job, monkeypatch, tmp_path, case):
     monkeypatch.setattr("carveracontroller.pcb_review.secrets.randbelow", lambda n: 553951)
     root.coord_config["leveling"].update(x_points=5, y_points=5)
     root.play("/sd/copper.nc", None, True)
-    assert sent == ["M377 Q653951 R2"]
+    assert sent == ["M377 Q653951 R2 W1"]
     commands = []
 
     def exchange(command=None):
@@ -536,7 +538,7 @@ def pad_review(root):
     root.coord_config["leveling"].update(x_points=5, y_points=5)
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    root._pcb_line(0, f"PCB READY {token} R2")
+    root._pcb_line(0, f"PCB READY {token} R2 W1")
     for i, z in enumerate(points):
         root._pcb_line(0, f"PCB POINT {token} {i} {z / 1000:.4f}")
     root._pcb_line(0, f"PCB EDITABLE {token} 1 -342.21 -218.475 17.525 10.025")
@@ -628,11 +630,11 @@ def test_review_bound_to_machine_session(job, monkeypatch):
     root, sent = job
     root.play("/sd/copper.nc", None, True)
     token = root._pcb_run.job
-    dispatch_serial_line(0, f"PCB READY {token} R2", session=object())
+    dispatch_serial_line(0, f"PCB READY {token} R2 W1", session=object())
     dispatch_serial_line(1, "ERROR: another machine", session=object())
     pump_frames(2)
     assert root._pcb_run and not root._pcb_run.ready and len(sent) == 1
-    root._pcb_line(0, f"PCB READY {token} R2")
+    root._pcb_line(0, f"PCB READY {token} R2 W1")
     monkeypatch.setattr(root, "_foreground", False)
     root._pcb_line(0, f"PCB REPAIR {token} 42 1 66.184 40.355 0.0120 -0.7050 0.1925")
     assert root._pcb_popup and root._pcb_popup.parent is None
@@ -642,3 +644,27 @@ def test_review_bound_to_machine_session(job, monkeypatch):
     assert root._pcb_popup.parent is not None
     root._pcb_popup.cancel()
     assert sent[-1] == "abort\n"
+
+
+@pytest.mark.parametrize("adaptive,mode", [(False, 2), (True, 3)])
+def test_pcb_setup_uses_program_probe_wcs(job, monkeypatch, adaptive, mode):
+    root, sent = job
+    monkeypatch.setattr(root.cnc, "wcs_extents", {"G58": None, "G55": [2.0, 20.0, 1.0, 10.0]})
+    monkeypatch.setattr(root.cnc, "wcs_writes", [])
+    monkeypatch.setattr(root.cnc, "has_4axis", False)
+    monkeypatch.setattr(root.controller, "wcs_table", {"G58": [10, 10, 0, 0, 0, 0], "G55": [200, 50, 0, 0, 0, 90]})
+    monkeypatch.setitem(root.coord_config["margin"], "active", True)
+    monkeypatch.setitem(root.coord_config["leveling"], "height", 5)
+    root.play("/sd/copper.nc", None, True, adaptive)
+    token = root._pcb_run.job
+    assert sent == [f"M377 Q{token} R2 W1"]
+    root._pcb_line(0, f"PCB READY {token} R2 W1")
+    assert sent[1].startswith("buffer G90 G53 G0 Z")
+    assert sent[2:7] == [
+        "buffer G55",
+        "buffer M495 X2Y1C20D10",
+        "buffer G55",
+        f"buffer M495 X2Y10A9B18I9J6H5Q{token}U{mode}\n",
+        "buffer G58",
+    ]
+    assert sent[-1].endswith(f" -Q{token}\n")

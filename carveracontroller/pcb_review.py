@@ -89,7 +89,7 @@ class PcbRun:
                 self.height_map.acknowledge(fields[3:])
                 return "edit"
             return None
-        if fields[1] == "READY" and fields[3:] == ["R2"]:
+        if fields[1] == "READY" and fields[3:] == ["R2", "W1"]:
             self.ready = True
             return None
         if not self.ready:

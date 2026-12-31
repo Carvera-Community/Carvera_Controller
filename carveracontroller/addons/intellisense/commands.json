@@ -1566,6 +1566,11 @@
       "type": "mcode",
       "description": "Check C1 PCB review support. Returns PCB READY and the supplied ID.",
       "parameters": {
+        "W": {
+          "required": false,
+          "description": "W1 with R2 checks support for buffered work coordinate selection during PCB setup.",
+          "default": null
+        },
         "R": {
           "required": false,
           "description": "R1 checks point repair. R2 checks missed-touch recovery, timed docking and adaptive scans.",

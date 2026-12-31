@@ -12,9 +12,16 @@ from kivy.uix.textinput import TextInput
 from carveracontroller.config_store import config_write_one
 from carveracontroller.translation import tr
 
-from .bindings import KeyChord, ShortcutBindings, chord_from_event, format_chord
+from .bindings import JOG_SETTING_ACTIONS, KeyChord, ShortcutBindings, chord_from_event, format_chord
 
 logger = logging.getLogger(__name__)
+
+# Percentage points to add to the feed override. None resets it to 100%.
+FEED_OVERRIDE_OFFSETS = {
+    "feed_override_increase": 10,
+    "feed_override_decrease": -10,
+    "feed_override_reset": None,
+}
 
 
 def _invert_y_axis_from_config() -> bool:
@@ -152,6 +159,9 @@ class ShortcutManager:
                 self._suppressed_jog_keys.add(key)
                 return False
             self._held_jog_keys.add(key)
+            if jog_action.action_id in JOG_SETTING_ACTIONS:
+                self.root.adjust_jog_setting(jog_action.action_id)
+                return True
             self._start_jog(key, jog_action.action_id)
             return True
         return False
@@ -209,6 +219,10 @@ class ShortcutManager:
             if not self.root._is_popup_open():
                 self.root.open_gcode()
                 return True
+        elif action_id == "open_control":
+            if not self.root._is_popup_open():
+                self.root.open_control()
+                return True
         elif action_id == "open_file_browser":
             return bool(self.root.open_file_browser())
         elif action_id == "toggle_keyboard_jogging":
@@ -217,6 +231,12 @@ class ShortcutManager:
             return bool(self.root.toggle_jog_mode())
         elif action_id == "open_start_job":
             return bool(self.root.open_start_job_popup())
+        elif action_id == "pause_resume_job":
+            return bool(self.root.toggle_job_pause())
+        elif action_id == "toggle_feed_hold":
+            return bool(self.root.toggle_feed_hold())
+        elif action_id in FEED_OVERRIDE_OFFSETS:
+            return bool(self.root.adjust_feed_override(FEED_OVERRIDE_OFFSETS[action_id]))
         return False
 
     def _text_producing_global_blocked_while_typing(self, chord: KeyChord) -> bool:

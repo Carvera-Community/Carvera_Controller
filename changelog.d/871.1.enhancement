@@ -1,0 +1,1 @@
+The controller finds the first WCS being used in the file (either active WCS or another one) and buffers it prior to playing the file.

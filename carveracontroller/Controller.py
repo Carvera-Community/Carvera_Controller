@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import webbrowser
+from decimal import Decimal
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +192,8 @@ class Controller:
         self.diagnosing = False
 
         self.is_community_firmware = False
+        self.wcs_table = {}  # last "get wcs" values: {"G54": [x, y, z, a, b, rotation], ...}
+        self.wcs_table_callback = None
         self._session_lights_applied = False
 
         # Connection-scoped comms protocol (detect on open; follows M485 switches)
@@ -328,6 +331,182 @@ class Controller:
                 self.log.put((Controller.MSG_ERROR, str(sys.exc_info()[1])))
 
     # ----------------------------------------------------------------------
+    def wcsOrigin(self, name):
+        """
+        Origin (machine X, Y) and rotation of a WCS: the active one from the machine status, another
+        one from the table read with "get wcs". None while the table does not have it yet.
+        """
+        if name == CNC.wcs_names[self._vars()["active_coord_system"]]:
+            return self._vars()["wcox"], self._vars()["wcoy"], self._vars()["rotation_angle"]
+        if name in self.wcs_table:
+            x, y, _z, _a, _b, rotation = self.wcs_table[name]
+            return x, y, rotation
+        return None
+
+    def programStartWCS(self):
+        """The WCS the loaded program selects before its first move, None when it moves before."""
+        return next(iter(self.cnc.wcs_extents), None)
+
+    def startWCSOrigin(self):
+        """
+        Name, origin (machine X, Y) and rotation of the WCS a job starts in: the one the loaded
+        program selects before its first move, else the active one. While "get wcs" has not read
+        another one yet, the active WCS is returned.
+        """
+        active = CNC.wcs_names[self._vars()["active_coord_system"]]
+        name = self.programStartWCS() or active
+        origin = self.wcsOrigin(name)
+        if origin is None:
+            return active, *self.wcsOrigin(active)
+        return name, *origin
+
+    def programWCS(self):
+        """The WCS of the loaded program with the extents of their feed moves, see CNC.programWCS."""
+        return self.cnc.programWCS(self.startWCSOrigin()[0])
+
+    def startArea(self):
+        """
+        The WCS the loaded program starts in and the area its job starts on:
+
+        - "start": the start WCS, the first one of the program
+        - "start_origin": (machine x, machine y, rotation) of the start WCS
+        - "start_extents": [xmin, xmax, ymin, ymax] of the feed moves the start WCS stands for, None
+          when there are none
+        - "follower": the WCS the start WCS only probes the part for, see below, else None
+        - "set_in_job": the WCS that get their origin from probing in the job, see below
+        - "margins": [(name, [xmin, xmax, ymin, ymax])], the scan margin of each WCS with feed moves
+          in its own coordinates, in program order
+        - "area", "area_origin": [xmin, xmax, ymin, ymax] the job starts on and the origin it is
+          placed with, (machine x, machine y, rotation)
+        - "probe_wcs", "probe_origin": the WCS Z probe and leveling run in, the one that cuts the
+          area, and its current origin
+        - "path_origin": (machine x, machine y) of the path origin of that area
+
+        A WCS that an M468 in another WCS writes before it has feed moves has no scan margin, its
+        origin now is not the one it cuts with. A start WCS without feed moves that writes the first
+        WCS with feed moves after it only probes the part for it: it stands for the feed moves of
+        that follower, with its own current origin, and Z probe and leveling run in the follower,
+        which uses them. For any other start WCS without feed moves, Z probe and leveling run in the
+        first WCS with feed moves and a known origin, on its area.
+
+        None for rotary jobs and programs without feed moves, which work from the program extents
+        in the active WCS as before.
+        """
+        if self.cnc.has_4axis:
+            return None
+        start, start_x, start_y, start_rotation = self.startWCSOrigin()
+        program_wcs = self.cnc.programWCS(start)
+        if not any(extents for _name, extents in program_wcs):
+            return None
+        start_origin = (start_x, start_y, start_rotation)
+        names = [name for name, _extents in program_wcs]
+        extents_of = dict(program_wcs)
+        writes = self.cnc.programWCSWrites(start)
+        set_in_job = {name for _writer, name in writes}
+
+        # the start WCS is the active one while "get wcs" has not read the one of the program yet
+        start_extents = extents_of.get(start)
+        # the first WCS after the start WCS that cuts
+        later = names[names.index(start) + 1 :] if start in names else []
+        following = next((name for name in later if extents_of[name]), None)
+        follower = None
+        if start_extents is None and (start, following) in writes:
+            follower = following
+            start_extents = extents_of[start] = extents_of[follower]
+
+        # no scan margin where the origin comes from the job, the start WCS scans the area of the follower
+        margins = [
+            (name, extents_of[name])
+            for name in names
+            if extents_of[name] is not None and (name == start or name not in set_in_job)
+        ]
+
+        # the area Z probe and leveling cover and the origin it is placed with
+        area, area_origin = start_extents, start_origin
+        probe_wcs, probe_origin = start, start_origin
+        if follower is not None and self.wcsOrigin(follower) is not None:
+            # the Z probe is for the follower, which cuts the area the start WCS probes for it
+            probe_wcs, probe_origin = follower, self.wcsOrigin(follower)
+        if area is None:
+            for name, extents in program_wcs:
+                origin = self.wcsOrigin(name)
+                if extents and name not in set_in_job and origin is not None:
+                    area, area_origin = extents, origin
+                    probe_wcs, probe_origin = name, origin
+                    break
+        if area is None:
+            # nothing better known: the program extents as before
+            area = [self._vars()["xmin"], self._vars()["xmax"], self._vars()["ymin"], self._vars()["ymax"]]
+
+        return {
+            "start": start,
+            "start_origin": start_origin,
+            "start_extents": start_extents,
+            "follower": follower,
+            "set_in_job": set_in_job,
+            "margins": margins,
+            "area": area,
+            "area_origin": area_origin,
+            "probe_wcs": probe_wcs,
+            "probe_origin": probe_origin,
+            "path_origin": CNC.wcsToMachine(area_origin, area[0], area[2]),
+        }
+
+    def autoProbePlan(self, config):
+        """
+        What M495 does before the loaded program: startArea() and
+
+        - "path": (x, y), M495 X and Y in the probe WCS: the leveling start corner, else the path
+          origin of the area
+        - "zprobe": (x, y), the Z probe point in the probe WCS, the path origin of the area or the
+          origin of the probe WCS plus the configured offset
+        - "leveling": (machine x, machine y, size x, size y). G32 probes along the machine axes, so
+          the grid covers the machine XY box around the area, less the leveling offsets.
+        - "outside": the tool is not over the area, so M495 goes to its path origin first
+
+        Z probe and leveling run in the probe WCS, the scan margin goes around the feed moves of each
+        WCS. None for rotary jobs and programs without feed moves: M495 then works from the program
+        extents in the active WCS as before.
+        """
+        plan = self.startArea()
+        if plan is None:
+            return None
+        area, area_origin, probe_origin = plan["area"], plan["area_origin"], plan["probe_origin"]
+        # the machine position, unlike the work position, does not depend on the active WCS
+        tool_x, tool_y = CNC.machineToWCS(area_origin, self._vars()["mx"], self._vars()["my"])
+        outside = not (area[0] <= tool_x <= area[1] and area[2] <= tool_y <= area[3])
+        corners = [CNC.wcsToMachine(area_origin, x, y) for x in area[:2] for y in area[2:]]
+        leveling = config["leveling"]
+        level_x = min(x for x, _y in corners) + leveling["xn_offset"]
+        level_y = min(y for _x, y in corners) + leveling["yn_offset"]
+        level_size_x = max(x for x, _y in corners) - leveling["xp_offset"] - level_x
+        level_size_y = max(y for _x, y in corners) - leveling["yp_offset"] - level_y
+
+        def in_probe_wcs(x, y):
+            # the area is placed with its origin, M495 runs in the probe WCS
+            if probe_origin == area_origin:
+                return x, y
+            return CNC.machineToWCS(probe_origin, *CNC.wcsToMachine(area_origin, x, y))
+
+        zprobe = config["zprobe"]
+        if zprobe["origin"] == 1:
+            zprobe_xy = in_probe_wcs(zprobe["x_offset"], zprobe["y_offset"])
+        else:
+            zprobe_xy = in_probe_wcs(area[0] + zprobe["x_offset"], area[2] + zprobe["y_offset"])
+
+        if leveling["active"]:
+            path = CNC.machineToWCS(probe_origin, level_x, level_y)
+        else:
+            path = in_probe_wcs(area[0], area[2])
+
+        plan.update(
+            path=path,
+            zprobe=zprobe_xy,
+            leveling=(level_x, level_y, level_size_x, level_size_y),
+            outside=outside,
+        )
+        return plan
+
     def autoCommand(
         self,
         margin=False,
@@ -343,9 +522,21 @@ class Controller:
         buffer=False,
         auto_level_offsets=None,
         upcoming_tool=0,
+        plan=None,
         pcb_job=None,
         pcb_adaptive=False,
     ):
+        """
+        plan: the M495 moves per WCS from autoProbePlan(). Without it, M495 works from the
+        program extents in the active WCS.
+        """
+        pcb_options = f"Q{pcb_job}U{3 if pcb_adaptive else 2}" if pcb_job and leveling else ""
+        if plan is not None:
+            # also without any of them, the plan selects its start WCS
+            self._autoCommandPlan(
+                margin, zprobe, leveling, goto_origin, i, j, h, buffer, upcoming_tool, plan, pcb_options
+            )
+            return
         if not (margin or zprobe or leveling or goto_origin):
             return
         if auto_level_offsets is None:
@@ -381,8 +572,7 @@ class Controller:
                 j,
                 h,
             )
-            if pcb_job:
-                cmd += f"Q{pcb_job}U{3 if pcb_adaptive else 2}"
+            cmd += pcb_options
         if goto_origin:
             cmd = cmd + "P1"
             # Include the first tool number so firmware can do tool change/TLO before going to origin
@@ -392,6 +582,85 @@ class Controller:
         if buffer:
             cmd = "buffer " + cmd
         self.executeCommand(cmd)
+
+    def _autoCommandPlan(
+        self, margin, zprobe, leveling, goto_origin, i, j, h, buffer, upcoming_tool, plan, pcb_options
+    ):
+        start, probe_wcs = plan["start"], plan["probe_wcs"]
+        if not buffer:
+            # Sent directly, M495 runs in the background while the firmware takes the next M495 or WCS
+            # change at once, which would cut into it; only a played file waits for buffered ones. So
+            # all in the probe WCS, which stays active: the scan margin of the area Z probe and
+            # leveling cover.
+            self.executeCommand(probe_wcs)
+            if margin:
+                # + 0.0 writes a rounded -0.0 as 0
+                xmin, xmax, ymin, ymax = (round(value, 4) + 0.0 for value in self.marginBox(plan))
+                self.executeCommand("M495 X%gY%gC%gD%g" % (xmin, ymin, xmax, ymax))
+            if zprobe or leveling or goto_origin:
+                self.executeCommand(
+                    self._m495Command(zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan, pcb_options)
+                )
+            return
+        prefix = "buffer "
+        if margin:
+            # one scan per WCS in its own coordinates, M495 runs in the active WCS
+            for name, (xmin, xmax, ymin, ymax) in plan["margins"]:
+                self.executeCommand(prefix + name)
+                self.executeCommand(prefix + "M495 X%gY%gC%gD%g" % (xmin, ymin, xmax, ymax))
+        # the plan is in its start WCS, which may differ from the one apply() selected while "get wcs"
+        # had not read it yet
+        if not (zprobe or leveling or goto_origin):
+            self.executeCommand(prefix + start)
+            return
+        # M495 stores the Z probe in the active WCS
+        self.executeCommand(prefix + probe_wcs)
+        self.executeCommand(
+            prefix + self._m495Command(zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan, pcb_options)
+        )
+        if probe_wcs != start:
+            # the job starts in its start WCS
+            self.executeCommand(prefix + start)
+
+    @staticmethod
+    def marginBox(plan):
+        """
+        The scan margin of the area Z probe and leveling cover, in the probe WCS of the plan:
+        [xmin, xmax, ymin, ymax].
+        """
+        xmin, xmax, ymin, ymax = plan["area"]
+        if plan["area_origin"] == plan["probe_origin"]:
+            return [xmin, xmax, ymin, ymax]
+        # the area is placed with its origin, the box around it in the probe WCS
+        points = [
+            CNC.machineToWCS(plan["probe_origin"], *CNC.wcsToMachine(plan["area_origin"], x, y))
+            for x in (xmin, xmax)
+            for y in (ymin, ymax)
+        ]
+        return [
+            min(x for x, _y in points),
+            max(x for x, _y in points),
+            min(y for _x, y in points),
+            max(y for _x, y in points),
+        ]
+
+    def _m495Command(self, zprobe, leveling, goto_origin, i, j, h, upcoming_tool, plan, pcb_options=""):
+        """The M495 for Z probe, leveling and the go to path origin of a plan, in its probe WCS."""
+        # rounded, so that %g never writes an exponent from a rotation, its e would be read as a word
+        path_x, path_y = round(plan["path"][0], 4), round(plan["path"][1], 4)
+        cmd = "M495 X%gY%g" % (path_x, path_y)
+        if zprobe:
+            # M495 probes at X + O, Y + F
+            cmd = cmd + "O%gF%g" % (round(plan["zprobe"][0] - path_x, 4), round(plan["zprobe"][1] - path_y, 4))
+        if leveling:
+            cmd = cmd + "A%gB%gI%dJ%dH%d" % (round(plan["leveling"][2], 4), round(plan["leveling"][3], 4), i, j, h)
+            cmd += pcb_options
+        if goto_origin:
+            cmd = cmd + "P1"
+            # Include the first tool number so firmware can do tool change/TLO before going to origin
+            if upcoming_tool > 0:
+                cmd = cmd + "T%d" % upcoming_tool
+        return cmd + "\n"
 
     def xyzProbe(self, height=9.0, diameter=3.175, buffer=False):
         cmd = "M495.3 H%g D%g" % (height, diameter)
@@ -468,11 +737,15 @@ class Controller:
         self.executeCommand(cmd)
 
     def gotoPathOrigin(self, buffer=False):
-        if (
-            abs(self._vars()["xmin"]) <= self._vars()["worksize_x"]
-            and abs(self._vars()["ymin"]) <= self._vars()["worksize_y"]
-        ):
-            cmd = "M496.5 X%gY%g\n" % (self._vars()["xmin"], self._vars()["ymin"])
+        x, y = self._vars()["xmin"], self._vars()["ymin"]
+        area = self.startArea()
+        if area is not None:
+            # the path origin the job starts at, given in the active WCS M496.5 moves in
+            active = CNC.wcs_names[self._vars()["active_coord_system"]]
+            x, y = CNC.machineToWCS(self.wcsOrigin(active), *area["path_origin"])
+            x, y = round(x, 4), round(y, 4)
+        if abs(x) <= self._vars()["worksize_x"] and abs(y) <= self._vars()["worksize_y"]:
+            cmd = "M496.5 X%gY%g\n" % (x, y)
             if buffer:
                 cmd = "buffer " + cmd
             self.executeCommand(cmd)
@@ -1013,32 +1286,23 @@ class Controller:
                 continue
         return (True, None)
 
-    def _find_last_feed_rate(self, lines=None, start_line=None, feed_lookup=None):
+    def _find_last_feed_rate(self, lines, start_line):
         """
-        Return the feed rate (mm/min) in effect at start_line. Uses either pre-parsed
-        feed data from the CNC parser or scans gcode lines.
+        Return the cutting feed rate in effect at start_line by scanning gcode lines.
 
         Args:
-            lines: Gcode file lines (used when feed_lookup is None)
+            lines: Gcode file lines
             start_line: Line number to search backwards from (1-based)
-            feed_lookup: Optional dict mapping line_no (int) -> feed (float) from CNC
-                         coordinates; when provided, lines is not scanned.
 
         Returns:
             Feed rate value as float, or None if not found
         """
-        if feed_lookup is not None and start_line is not None:
-            try:
-                start_line = int(start_line)
-            except (ValueError, TypeError):
-                return None
-            for line_no in range(start_line, 0, -1):
-                if line_no in feed_lookup:
-                    return feed_lookup[line_no]
-            return None
+        return self._find_last_feed_rate_with_line(lines, start_line)[0]
 
+    def _find_last_feed_rate_with_line(self, lines, start_line):
+        """Like _find_last_feed_rate, but return (feed, line_number) or (None, None)."""
         if not lines:
-            return None
+            return (None, None)
 
         try:
             # Ensure start_line is an integer
@@ -1046,27 +1310,63 @@ class Controller:
                 start_line = int(start_line)
             except (ValueError, TypeError):
                 logger.warning(f"Invalid start_line value: {start_line}")
-                return None
+                return (None, None)
 
             if start_line < 1 or start_line > len(lines):
-                return None
+                return (None, None)
 
-            # F is modal independently of a motion command, so the most recent
-            # feed word may be on a standalone or tightly packed G-code line.
+            # A standalone F sets the cutting feed, but F on G0 (explicit or modal)
+            # only affects that rapid move in the firmware and must not replace it.
             for i in range(start_line - 2, -1, -1):
-                for token in reversed(self._gcode_line_to_cmd_tokens(lines[i])):
+                tokens = self._gcode_line_to_cmd_tokens(lines[i])
+                for index in range(len(tokens) - 1, -1, -1):
+                    token = tokens[index]
                     if token[:1].upper() != "F":
                         continue
+                    preceding_motion = next(
+                        (
+                            cmd
+                            for previous in reversed(tokens[:index])
+                            for cmd in ("G0", "G1", "G2", "G3")
+                            if self._command_token_matches_base(previous, cmd)
+                        ),
+                        None,
+                    )
+                    if preceding_motion is None and tokens[0][:1].upper() != "F":
+                        # GcodeDispatch replays an X/Y/Z/A-leading block in the last motion mode
+                        preceding_motion = self._find_last_motion_mode(lines, i + 1)
+                    if preceding_motion == "G0":
+                        continue
                     try:
-                        return float(token[1:])
+                        return (float(token[1:]), i + 1)
                     except (ValueError, TypeError):
                         continue
 
-            return None
+            return (None, None)
 
         except Exception as e:
             logger.warning(f"Error finding feed rate before line {start_line}: {e}")
-            return None
+            return (None, None)
+
+    def _find_last_units_per_minute_feed(self, lines, start_line):
+        """
+        Return the last valid cutting feed set while G94 was active before start_line.
+
+        Skips inverse-time (G93) sections one at a time, so long G93 sections are
+        not rescanned once per F word.
+        """
+        search_line = start_line
+        while True:
+            feed, line_num = self._find_last_feed_rate_with_line(lines, search_line)
+            if line_num is None:
+                return None
+            # line_num + 1 includes a G93/G94 word on the F's own line
+            if self._find_last_modal_word(lines, line_num + 1, ("G93", "G94")) != "G93":
+                if math.isfinite(feed) and feed > 0:
+                    return feed
+                search_line = line_num
+                continue
+            _, search_line = self._find_command_line_number(lines, line_num + 1, "G93")
 
     def _gcode_line_to_cmd_tokens(self, original_line):
         """
@@ -1175,6 +1475,69 @@ class Controller:
                 return True
         return False
 
+    def _find_last_modal_word(self, lines, start_line, commands):
+        """
+        Return the command from ``commands`` in effect before start_line.
+
+        Searches only lines before start_line. When several candidates share a
+        line, the last matching word on that line wins.
+        """
+        found = []
+        for cmd in commands:
+            _, line_num = self._find_command_line_number(lines, start_line, cmd)
+            if line_num is not None:
+                found.append((line_num, cmd))
+        if not found:
+            return None
+
+        last_line = max(line_num for line_num, _cmd in found)
+        on_line = [cmd for line_num, cmd in found if line_num == last_line]
+        if len(on_line) == 1:
+            return on_line[0]
+
+        last_mode = None
+        try:
+            for tok in self._gcode_line_to_cmd_tokens(lines[last_line - 1]):
+                for cmd in commands:
+                    if self._command_token_matches_base(tok, cmd):
+                        last_mode = cmd
+        except IndexError as e:
+            logger.warning("Could not read line %s for modal tie-break: %s", last_line, e)
+        return last_mode or on_line[-1]
+
+    def _find_last_motion_mode(self, lines, start_line):
+        """Find the motion mode, including the firmware's standalone F shorthand."""
+        for line in reversed(lines[: int(start_line) - 1]):
+            tokens = self._gcode_line_to_cmd_tokens(line)
+            for token in reversed(tokens):
+                for cmd in ("G0", "G1", "G2", "G3"):
+                    if self._command_token_matches_base(token, cmd):
+                        return cmd
+            if tokens and tokens[0][:1].upper() == "F":
+                # GcodeDispatch rewrites an F-leading block to G1 F...
+                return "G1"
+        return None
+
+    def _next_move_needs_motion_mode(self, lines, start_line):
+        """
+        Return True if the first move played from start_line requires the
+        motion mode (G0, G1, G2, G3) to be specified.
+        """
+        for i in range(int(start_line) - 1, len(lines)):
+            tokens = self._gcode_line_to_cmd_tokens(lines[i])
+            if tokens and tokens[0][:1].upper() == "F":
+                # GcodeDispatch rewrites an F-leading block to G1 F...
+                return False
+            for token in tokens:
+                if any(self._command_token_matches_base(token, cmd) for cmd in ("G0", "G1", "G2", "G3")):
+                    return False
+                # Axis words placed before the motion word still use the active mode
+                if token[:1].upper() in "XYZABCO" or any(
+                    self._command_token_matches_base(token, cmd) for cmd in ("M97", "M98", "M99")
+                ):
+                    return True
+        return False
+
     def resume_playback_warnings(self, commands):
         """
         Inspect resume-at-line command preview and return missing-state warning keys.
@@ -1216,122 +1579,93 @@ class Controller:
 
         # Use the line immediately before start_line so that _get_line_position_from_gcode_viewer
         # returns the machine state after executing through that line.
-        prev_line = max(1, start_line_int - 1) if start_line_int is not None else None
-        position = self._get_line_position_from_gcode_viewer(prev_line) if prev_line else (None, None, None, None)
-        x, y, z, a = position
+        x, y, z, a = self._get_line_position_from_gcode_viewer(max(1, start_line_int - 1))
 
         machine = self._machine()
 
         # Find additional commands to insert after "goto"
         # Note the use of buffer is to avoid the firmware bug https://github.com/Carvera-Community/Carvera_Community_Firmware/issues/211
         additional_commands = []
-        m6_line = None
 
-        if lines:
-            # Search for G20 or G21 (unit mode) - take the last one found
-            _, g20_line = self._find_command_line_number(lines, start_line, "G20")
-            _, g21_line = self._find_command_line_number(lines, start_line, "G21")
-            # Determine which was found last by checking which line number is higher
-            if g20_line is not None and g21_line is not None:
-                # Both found, take the one with higher line number (more recent)
-                if g20_line > g21_line:
-                    additional_commands.append("buffer G20")
-                else:
-                    additional_commands.append("buffer G21")
-            elif g20_line:
-                additional_commands.append("buffer G20")
-            elif g21_line:
-                additional_commands.append("buffer G21")
+        # Units and arc plane. G0/G1 positioning does not change the plane, but
+        # play/goto skips the G17/G18/G19 that the resumed arc was using.
+        for group in (("G20", "G21"), ("G17", "G18", "G19")):
+            mode = self._find_last_modal_word(lines, start_line, group)
+            if mode:
+                additional_commands.append(f"buffer {mode}")
 
-            # Absolute vs incremental distance mode (G90 / G91), including on shared lines e.g. G90 G94
-            _, g90_line = self._find_command_line_number(lines, start_line, "G90")
-            _, g91_line = self._find_command_line_number(lines, start_line, "G91")
-            if g90_line is not None and g91_line is not None:
-                if g90_line > g91_line:
-                    additional_commands.append("buffer G90")
-                elif g91_line > g90_line:
-                    additional_commands.append("buffer G91")
-                else:
-                    # Same line: last G90/G91 word wins (e.g. G91 G90)
-                    last_mode = None
-                    try:
-                        joint_line = lines[g90_line - 1]
-                        for tok in self._gcode_line_to_cmd_tokens(joint_line):
-                            tu = tok.upper()
-                            if tu == "G90":
-                                last_mode = "G90"
-                            elif tu == "G91":
-                                last_mode = "G91"
-                    except IndexError as e:
-                        logger.warning(
-                            "Could not read line %s for G90/G91 tie-break: %s",
-                            g90_line,
-                            e,
-                        )
-                    if last_mode:
-                        additional_commands.append(f"buffer {last_mode}")
-            elif g90_line:
-                additional_commands.append("buffer G90")
-            elif g91_line:
-                additional_commands.append("buffer G91")
+        # The recovery moves use absolute positions from the viewer, so G91 is
+        # only restored once positioning is done.
+        distance_mode = self._find_last_modal_word(lines, start_line, ("G90", "G91"))
+        additional_commands.append("buffer G90")
 
-            # Search for WCS coordinate space - find the last one used
-            wcs_commands = [
-                ("G54", self._find_command_line_number(lines, start_line, "G54")),
-                ("G55", self._find_command_line_number(lines, start_line, "G55")),
-                ("G56", self._find_command_line_number(lines, start_line, "G56")),
-                ("G57", self._find_command_line_number(lines, start_line, "G57")),
-                ("G58", self._find_command_line_number(lines, start_line, "G58")),
-                ("G59", self._find_command_line_number(lines, start_line, "G59")),
-                ("G59.1", self._find_command_line_number(lines, start_line, "G59.1")),
-                ("G59.2", self._find_command_line_number(lines, start_line, "G59.2")),
-                ("G59.3", self._find_command_line_number(lines, start_line, "G59.3")),
-            ]
-            # Find the WCS command with the highest line number (most recent)
-            last_wcs = None
-            last_wcs_line = 0
-            for wcs_cmd, (wcs_cmd_str, wcs_line) in wcs_commands:
-                if wcs_line is not None and wcs_line > last_wcs_line:
-                    last_wcs = wcs_cmd
-                    last_wcs_line = wcs_line
-            if last_wcs:
-                additional_commands.append(f"buffer {last_wcs}")
+        # A previous job may have left G93 active, and the firmware keeps it
+        # through abort and resume. Tool change scripts issue G1 F moves that
+        # must be read as mm/min, so G93 is only switched on after positioning.
+        additional_commands.append("buffer G94")
 
-            # Search for M7 (air assist on) and M9 (air assist off)
-            _, m7_line = self._find_command_line_number(lines, start_line, "M7")
-            _, m9_line = self._find_command_line_number(lines, start_line, "M9")
-            if m7_line is not None and m9_line is not None:
-                if m7_line > m9_line:
-                    additional_commands.append("buffer M7")
-            elif m7_line:
-                additional_commands.append("buffer M7")
+        # Last WCS
+        wcs = self._find_last_modal_word(
+            lines, start_line, ("G54", "G55", "G56", "G57", "G58", "G59", "G59.1", "G59.2", "G59.3")
+        )
+        if wcs:
+            additional_commands.append(f"buffer {wcs}")
 
-            # Search for M6 (tool change)
-            # +1 to start_line because would be silly to change to the previous tool only to change to something else
-            # _find_command_line_number() only searchs backwards
-            m6_cmd, m6_line = self._find_command_line_number(lines, start_line_int + 1, "M6")
-            if m6_cmd:
-                additional_commands.append(f"buffer {m6_cmd}")
+        # M7 (air assist on) and M9 (air assist off)
+        if self._find_last_modal_word(lines, start_line, ("M7", "M9")) == "M7":
+            additional_commands.append("buffer M7")
 
-            # Search for M3 (spindle on), M5 (spindle off), M321 (laser mode on), and M322 (laser mode off)
-            m3_cmd, m3_line = self._find_command_line_number(lines, start_line, "M3")
-            _, m5_line = self._find_command_line_number(lines, start_line, "M5")
-            _, m321_line = self._find_command_line_number(lines, start_line, "M321")
-            _, m322_line = self._find_command_line_number(lines, start_line, "M322")
+        # Search for M6 (tool change)
+        # +1 to start_line because would be silly to change to the previous tool only to change to something else
+        # _find_command_line_number() only searchs backwards
+        m6_cmd, m6_line = self._find_command_line_number(lines, start_line_int + 1, "M6")
+        if m6_cmd:
+            additional_commands.append(f"buffer {m6_cmd}")
 
-            if (m321_line or 0) > max(
-                m322_line or 0, m5_line or 0, m3_line or 0
-            ):  # Yucky way to compare with vars that might be NoneType. Sorry
-                # Laser mode was last used
-                additional_commands.append("buffer M321")
-            elif (m3_line or 0) > max(m321_line or 0, m5_line or 0):
-                # Spindle mode was last used
-                # Need to search for last spindle speed since it could have been set in a different command
-                spindle_speed = self._find_m3_spindle_speed(lines, start_line)
-                if spindle_speed is not None:
-                    additional_commands.append(f"buffer M3 S{spindle_speed:.0f}")
-                else:
-                    additional_commands.append("buffer M3")
+        # Search for M3 (spindle on), M5 (spindle off), M321 (laser mode on), and M322 (laser mode off)
+        m3_cmd, m3_line = self._find_command_line_number(lines, start_line, "M3")
+        _, m5_line = self._find_command_line_number(lines, start_line, "M5")
+        _, m321_line = self._find_command_line_number(lines, start_line, "M321")
+        _, m322_line = self._find_command_line_number(lines, start_line, "M322")
+
+        if (m321_line or 0) > max(
+            m322_line or 0, m5_line or 0, m3_line or 0
+        ):  # Yucky way to compare with vars that might be NoneType. Sorry
+            # Laser mode was last used
+            additional_commands.append("buffer M321")
+        elif (m3_line or 0) > max(m321_line or 0, m5_line or 0):
+            # Spindle mode was last used
+            # Need to search for last spindle speed since it could have been set in a different command
+            spindle_speed = self._find_m3_spindle_speed(lines, start_line)
+            if spindle_speed is not None:
+                additional_commands.append(f"buffer M3 S{spindle_speed:.0f}")
+            else:
+                additional_commands.append("buffer M3")
+
+        feed_mode = self._find_last_modal_word(lines, start_line, ("G93", "G94")) or "G94"
+        feed_rate = self._find_last_feed_rate(lines, start_line)
+        if feed_rate is not None and (not math.isfinite(feed_rate) or feed_rate <= 0):
+            feed_rate = None
+        motion_mode = self._find_last_motion_mode(lines, start_line)
+        restore_z = z is not None and (m6_line is None or self._has_movement_after_line(lines, m6_line, start_line_int))
+
+        # An inverse-time F describes the duration of a particular CAM move, not a
+        # safe plunge speed. Plunge in G94 at the file's last per-minute feed and
+        # switch to G93 afterwards.
+        plunge_in_g94 = feed_mode == "G93" and restore_z
+        plunge_feed = feed_rate
+        if plunge_in_g94:
+            plunge_feed = self._find_last_units_per_minute_feed(lines, start_line)
+            if plunge_feed is None:
+                raise ValueError(
+                    "Cannot safely restore the Z position in G93 inverse-time feed mode: "
+                    "no G94 feed rate found before the resume line"
+                )
+
+        def format_feed(value):
+            # G-code does not support exponent notation. Preserve fractional feeds,
+            # particularly the small values commonly used with inverse-time mode.
+            return format(Decimal(str(value)).normalize(), "f")
 
         # Add SafeZ movement (G53 G0 Z-2)
         # This should come after coordinate system setup but before position movement
@@ -1352,17 +1686,41 @@ class Controller:
         if a is not None and machine is not None and machine.has_4axis:
             a_machine = a * -1  # need to flip positive to negative due to a "right hand rule" rotation in gcode viewer
             additional_commands.append(f"buffer G0 A{a_machine:.3f}")
+        if feed_mode == "G93" and not plunge_in_g94:
+            additional_commands.append("buffer G93")
+
         # Set the G1 feed modal
-        feed_rate = None
-        if lines:
-            feed_rate = self._find_last_feed_rate(lines, start_line)
-        if feed_rate:
-            additional_commands.append(f"buffer G1 F{feed_rate:.0f}")
+        if plunge_feed is not None:
+            additional_commands.append(f"buffer G1 F{format_feed(plunge_feed)}")
 
         # Add G1 movement into the Z position if tool change line is before than any movements
         # If no movements have occured between tool change and prev_line then the Z position isn't correct
-        if z is not None and (m6_line is None or self._has_movement_after_line(lines, m6_line, start_line_int)):
+        if restore_z:
             additional_commands.append(f"buffer G1 Z{z:.3f}")
+
+        if plunge_in_g94:
+            additional_commands.append("buffer G93")
+
+        if distance_mode == "G91":
+            additional_commands.append("buffer G91")
+
+        # Positioning above leaves motion mode at whichever of G0/G1 ran last. A
+        # later file line that omits the motion word is replayed in that mode, so
+        # a modal G1 cut could run as a rapid and a modal G2/G3 chain as straight
+        # moves. Restore the file's motion mode last. The firmware treats a motion
+        # word with no endpoint as a mode change (zero travel).
+        # This is skipped when positioning already ended in that mode, or when the
+        # next move of the file sets its own.
+        recovery_lines = [cmd.removeprefix("buffer ") for cmd in additional_commands]
+        recovery_mode = self._find_last_motion_mode(recovery_lines, len(recovery_lines) + 1)
+        if motion_mode not in (None, recovery_mode) and self._next_move_needs_motion_mode(lines, start_line_int):
+            motion_feed = ""
+            if feed_mode == "G93" and motion_mode != "G0":
+                # The firmware halts on a G93 G1/G2/G3 without F, even with zero travel
+                if feed_rate is None:
+                    raise ValueError("Cannot safely resume: no valid feed rate found before the resume line")
+                motion_feed = f" F{format_feed(feed_rate)}"
+            additional_commands.append(f"buffer {motion_mode}{motion_feed}")
 
         # the goto command in firmware is bugged in versions < 2.1.0c and Makera releases
         # the bug is that it goes to the end of the line specified instead of start.
@@ -2130,9 +2488,9 @@ class Controller:
 
         self.sendGCode(cmd)
 
-    def wcsSetM(self, x=None, y=None, z=None, a=None):
-        # p = WCS.index(self._vars()["WCS"])
-        cmd = "G10L2P0"
+    def wcsSetM(self, x=None, y=None, z=None, a=None, wcs=None):
+        # wcs: the name of the WCS to set, None for the active one
+        cmd = "G10L2P%d" % (CNC.wcs_names.index(wcs) + 1 if wcs else 0)
 
         pos = ""
         if x is not None and abs(x) < 10000.0:
@@ -2147,8 +2505,9 @@ class Controller:
 
         self.sendGCode(cmd)
 
-    def wcsClearRotation(self):
-        cmd = "G10L2R0P0"
+    def wcsClearRotation(self, wcs=None):
+        # wcs: the name of the WCS to clear, None for the active one
+        cmd = "G10L2R0P%d" % (CNC.wcs_names.index(wcs) + 1 if wcs else 0)
         self.sendGCode(cmd)
 
     def setRotation(self, rotation):
@@ -2521,6 +2880,11 @@ class Controller:
 
                 except (ValueError, IndexError):
                     logger.error(f"Error parsing WCS values for {wcs_code}: {values_str}")
+
+        if wcs_data:
+            self.wcs_table.update(wcs_data)
+            if self.wcs_table_callback:
+                self.wcs_table_callback()
 
         # Send the parsed data to the WCS Settings popup if it's open
         if hasattr(self, "wcs_popup_callback") and self.wcs_popup_callback:

@@ -1067,18 +1067,19 @@ class OriginPopup(ModalView):
         super().on_open()
         # Use the same logic as CoordPopup.load_origin_label to set offsets
         app = App.get_running_app()
+        _name, wcox, wcoy, _rotation = app.session.controller.startWCSOrigin()
         if app.session.has_4axis:
-            x = round(CNC.vars["wcox"] - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4)
-            y = round(CNC.vars["wcoy"] - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4)
+            x = round(wcox - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4)
+            y = round(wcoy - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4)
         else:
             laser_x = CNC.vars["laser_module_offset_x"] if CNC.vars["lasermode"] else 0.0
             laser_y = CNC.vars["laser_module_offset_y"] if CNC.vars["lasermode"] else 0.0
             if self.coord_popup.config["origin"]["anchor"] == 2 and app.session.has_anchor2:
-                x = round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4)
-                y = round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4)
+                x = round(wcox + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4)
+                y = round(wcoy + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4)
             elif self.coord_popup.config["origin"]["anchor"] == 1:
-                x = round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"], 4)
-                y = round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"], 4)
+                x = round(wcox + laser_x - CNC.vars["anchor1_x"], 4)
+                y = round(wcoy + laser_y - CNC.vars["anchor1_y"], 4)
             else:
                 x = 0
                 y = 0
@@ -1100,20 +1101,21 @@ class OriginPopup(ModalView):
     def update_offsets(self):
         # Use the same logic as CoordPopup.load_origin_label to set offsets
         app = App.get_running_app()
+        _name, wcox, wcoy, _rotation = app.session.controller.startWCSOrigin()
         x = 0
         y = 0
         if app.session.has_4axis:
-            x = round(CNC.vars["wcox"] - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4)
-            y = round(CNC.vars["wcoy"] - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4)
+            x = round(wcox - CNC.vars["anchor1_x"] - CNC.vars["rotation_offset_x"], 4)
+            y = round(wcoy - CNC.vars["anchor1_y"] - CNC.vars["rotation_offset_y"], 4)
         else:
             laser_x = CNC.vars["laser_module_offset_x"] if CNC.vars["lasermode"] else 0.0
             laser_y = CNC.vars["laser_module_offset_y"] if CNC.vars["lasermode"] else 0.0
             if self.cbx_anchor1.active:
-                x = round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"], 4)
-                y = round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"], 4)
+                x = round(wcox + laser_x - CNC.vars["anchor1_x"], 4)
+                y = round(wcoy + laser_y - CNC.vars["anchor1_y"], 4)
             elif self.cbx_anchor2.active and app.session.has_anchor2:
-                x = round(CNC.vars["wcox"] + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4)
-                y = round(CNC.vars["wcoy"] + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4)
+                x = round(wcox + laser_x - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"], 4)
+                y = round(wcoy + laser_y - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"], 4)
             elif self.cbx_current_position.active:
                 x = 0
                 y = 0
@@ -1889,12 +1891,34 @@ class MakeraConfigPanel(SettingsWithSidebar):
             root.open_setting_default_confirm_popup()
 
 
+def item_at_offset(items, index, offset):
+    """Return the item `offset` places from `index`, or None past either end."""
+    target = index + offset
+    return items[target] if 0 <= target < len(items) else None
+
+
+class JogSpeedOption(Button):
+    """One jog speed in mm/min. 0 matches the last used feed."""
+
+    speed = NumericProperty(0)
+
+
 class JogSpeedDropDown(ToolTipDropDown):
     def __init__(self, controller, **kwargs):
         super().__init__(**kwargs)
         self.controller = controller
 
-    pass
+    def choose(self, option):
+        self.controller.jog_speed = option.speed
+        self.select(option.text)
+
+    def step(self, offset):
+        """Choose the option `offset` places down the list, stopping at both ends."""
+        options = self.container.children[::-1]
+        speeds = [option.speed for option in options]
+        option = item_at_offset(options, speeds.index(self.controller.jog_speed), offset)
+        if option is not None:
+            self.choose(option)
 
 
 class XDropDown(ToolTipDropDown):
@@ -2104,18 +2128,69 @@ class WiFiButton(BoxLayout, ToolTipButton):
     connected = BooleanProperty(False)
 
 
+ORIGIN_DOT_CYCLE_SECONDS = 1.0
+
+
+def origin_dots_overlap(first, second):
+    """True when two origin markers share any area."""
+    dx = first["x"] - second["x"]
+    dy = first["y"] - second["y"]
+    reach = first["radius"] + second["radius"]
+    return dx * dx + dy * dy <= reach * reach
+
+
+def overlapping_origin_groups(dots):
+    """Index groups of origin markers that overlap, including through a neighbour."""
+    parent = list(range(len(dots)))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for left in range(len(dots)):
+        for right in range(left + 1, len(dots)):
+            if origin_dots_overlap(dots[left], dots[right]):
+                root_left, root_right = find(left), find(right)
+                if root_left != root_right:
+                    parent[root_right] = root_left
+    groups = {}
+    for index in range(len(dots)):
+        groups.setdefault(find(index), []).append(index)
+    return [group for group in groups.values() if len(group) > 1]
+
+
+def origin_dot_draw_order(dots, cycle):
+    """Paint order for origin markers. Overlapping groups cycle which one is on top."""
+    groups = overlapping_origin_groups(dots)
+    overlapping = {index for group in groups for index in group}
+    order = [index for index in range(len(dots)) if index not in overlapping]
+    for group in groups:
+        top = group[cycle % len(group)]
+        order.extend(index for index in group if index != top)
+        order.append(top)
+    return [dots[index] for index in order]
+
+
 class CNCWorkspace(Widget):
     config = {}
     bg_rect = ObjectProperty(None)
     bg_image = ""
     # Height/width of the preview. C1 is ~0.7 (240/340); Z1 is square (200/200).
     workspace_aspect = NumericProperty(0.7)
+    # show only the start WCS of the program, set by the Config and Run popup
+    hide_other_wcs = False
+    # the scan margin goes only around the area of the probe WCS, set by the Config and Run popup
+    scan_probe_area_only = False
 
     # -----------------------------------------------------------------------
     def __init__(self, **kwargs):
         self.bind(size=self.on_resize, pos=self.on_resize)
         super().__init__(**kwargs)
         self.bg_rect = None
+        self._overlap_cycle = 0
+        self._overlap_clock = None
         self._stop_theme_watch = watch_theme(lambda _theme: self.draw())
 
     def on_resize(self, *args):
@@ -2149,9 +2224,17 @@ class CNCWorkspace(Widget):
         # Skip until the preview has a real size and load_config has run.
         # Screen x is not a signal: a centered dialog can sit near the left edge.
         if self.width < 2 or self.height < 2 or "origin" not in self.config:
+            self.stop_overlap_animation()
+            return
+        # the WCS come from the controller, which the session only has once the app is built
+        session = getattr(App.get_running_app(), "session", None)
+        controller = getattr(session, "controller", None)
+        if controller is None:
+            self.stop_overlap_animation()
             return
         self.canvas.clear()
         zoom = self.width / CNC.vars["worksize_x"]
+        _name, wcox, wcoy, rotation = controller.startWCSOrigin()
         theme = get_theme()
         map_bg = theme.map_bg
         map_anchor = theme.map_anchor
@@ -2254,27 +2337,90 @@ class CNCWorkspace(Widget):
             laser_y = CNC.vars["laser_module_offset_y"] if CNC.vars["lasermode"] else 0.0
 
             # origin
-            Color(*theme.map_origin)
-            origin_x = CNC.vars["wcox"] - CNC.vars["anchor1_x"] + CNC.vars["anchor_width"] + laser_x
-            origin_y = CNC.vars["wcoy"] - CNC.vars["anchor1_y"] + CNC.vars["anchor_width"] + laser_y
-            Ellipse(pos=(self.x + origin_x * zoom - 10, self.y + origin_y * zoom - 10), size=(20, 20))
+            origin_x = wcox - CNC.vars["anchor1_x"] + CNC.vars["anchor_width"] + laser_x
+            origin_y = wcoy - CNC.vars["anchor1_y"] + CNC.vars["anchor_width"] + laser_y
+            program_wcs = [] if app.session.has_4axis else controller.programWCS()
+            # what M495 does per WCS, None when it works from the program extents in the start WCS
+            plan = controller.autoProbePlan(self.config)
 
-            # work area
-            Color(*theme.map_work_area)
-            PushMatrix()
-            Translate(self.x + origin_x * zoom, self.y + origin_y * zoom)
-            if not app.session.has_4axis:
-                Rotate(angle=CNC.vars["rotation_angle"])  # Use degrees directly
-            Line(
-                width=(2 if self.config["margin"]["active"] else 1),
-                rectangle=(
-                    CNC.vars["xmin"] * zoom,
-                    CNC.vars["ymin"] * zoom,
-                    (CNC.vars["xmax"] - CNC.vars["xmin"]) * zoom,
-                    (CNC.vars["ymax"] - CNC.vars["ymin"]) * zoom,
-                ),
-            )
-            PopMatrix()
+            # work area, with a plan each WCS shows its own
+            if plan is None:
+                Color(*theme.map_work_area)
+                PushMatrix()
+                Translate(self.x + origin_x * zoom, self.y + origin_y * zoom)
+                if not app.session.has_4axis:
+                    Rotate(angle=rotation)  # Use degrees directly
+                Line(
+                    width=(2 if self.config["margin"]["active"] else 1),
+                    rectangle=(
+                        CNC.vars["xmin"] * zoom,
+                        CNC.vars["ymin"] * zoom,
+                        (CNC.vars["xmax"] - CNC.vars["xmin"]) * zoom,
+                        (CNC.vars["ymax"] - CNC.vars["ymin"]) * zoom,
+                    ),
+                )
+                PopMatrix()
+
+            def wcs_color(name, alpha=1):
+                color = theme.wcs_color(name)
+                return (*color[:3], color[3] * alpha)
+
+            # the WCS that shows the area of the probe WCS: the start WCS for the WCS it probes for
+            probe_area_wcs = None
+            if plan is not None:
+                probe_area_wcs = _name if plan["follower"] is not None else plan["probe_wcs"]
+
+            origin_dots = []
+
+            # every WCS the program moves in: its origin and the area of its feed moves
+            def draw_wcs(name, extents, area_name=None, faint=False):
+                # area_name colors the area of another WCS, faint for an origin the program still sets
+                origin = controller.wcsOrigin(name)
+                if origin is None:
+                    return
+                is_start = name == _name
+                alpha = 0.35 if faint else 1
+                ox = (origin[0] - CNC.vars["anchor1_x"] + CNC.vars["anchor_width"] + laser_x) * zoom
+                oy = (origin[1] - CNC.vars["anchor1_y"] + CNC.vars["anchor_width"] + laser_y) * zoom
+                if extents is not None:
+                    Color(*wcs_color(area_name or name))
+                    PushMatrix()
+                    Translate(self.x + ox, self.y + oy)
+                    Rotate(angle=origin[2])
+                    # the scan margin goes around each area shown, from the Margin button only around
+                    # the one of the probe WCS
+                    scanned = (
+                        plan is not None
+                        and self.config["margin"]["active"]
+                        and (not self.scan_probe_area_only or name == probe_area_wcs)
+                    )
+                    Line(
+                        width=(2 if scanned else 1.5 if is_start else 1),
+                        rectangle=(
+                            extents[0] * zoom,
+                            extents[2] * zoom,
+                            (extents[1] - extents[0]) * zoom,
+                            (extents[3] - extents[2]) * zoom,
+                        ),
+                    )
+                    PopMatrix()
+                origin_dots.append(
+                    {
+                        "name": name,
+                        "x": self.x + ox,
+                        "y": self.y + oy,
+                        "radius": dp(6),
+                        "color": wcs_color(name, alpha),
+                    }
+                )
+
+            # a WCS that gets its origin in the job is shown faint, without its area
+            set_in_job = plan["set_in_job"] if plan is not None else set()
+            # hiding the others keeps the WCS Z probe and leveling run in
+            probe_wcs = plan["probe_wcs"] if plan is not None else _name
+            for name, extents in program_wcs:
+                if name != _name and (not self.hide_other_wcs or name == probe_wcs):
+                    draw_wcs(name, None if name in set_in_job else extents, faint=name in set_in_job)
 
             # z probe
             if self.config["zprobe"]["active"]:
@@ -2289,9 +2435,20 @@ class CNCWorkspace(Widget):
                     else:
                         zprobe_x = CNC.vars["rotation_offset_x"] + CNC.vars["anchor_width"] - 3.0
                         zprobe_y = CNC.vars["rotation_offset_y"] + CNC.vars["anchor_width"]
+                elif plan is not None:
+                    # the Z probe runs in the probe WCS of the plan
+                    probe_x, probe_y, probe_rotation = plan["probe_origin"]
+                    Translate(
+                        self.x + (probe_x - CNC.vars["anchor1_x"] + CNC.vars["anchor_width"] + laser_x) * zoom,
+                        self.y + (probe_y - CNC.vars["anchor1_y"] + CNC.vars["anchor_width"] + laser_y) * zoom,
+                    )
+                    Rotate(angle=probe_rotation)
                 else:
                     Translate(self.x + origin_x * zoom, self.y + origin_y * zoom)
-                    Rotate(angle=CNC.vars["rotation_angle"])
+                    Rotate(angle=rotation)
+                if plan is not None:
+                    zprobe_x, zprobe_y = plan["zprobe"]
+                elif not app.session.has_4axis:
                     zprobe_x = self.config["zprobe"]["x_offset"] + (
                         0 if self.config["zprobe"]["origin"] == 1 else CNC.vars["xmin"]
                     )
@@ -2302,12 +2459,21 @@ class CNCWorkspace(Widget):
                 PopMatrix()
 
             # auto leveling
-            if self.config["leveling"]["active"]:
+            if self.config["leveling"]["active"] and plan is not None:
+                # G32 probes along the machine axes, whatever the rotation of the WCS
+                Color(*theme.map_leveling)
+                level_x, level_y, level_size_x, level_size_y = plan["leveling"]
+                for x in Utils.xfrange(level_x, level_x + level_size_x, self.config["leveling"]["x_points"]):
+                    for y in Utils.xfrange(level_y, level_y + level_size_y, self.config["leveling"]["y_points"]):
+                        sx = (x - CNC.vars["anchor1_x"] + CNC.vars["anchor_width"] + laser_x) * zoom
+                        sy = (y - CNC.vars["anchor1_y"] + CNC.vars["anchor_width"] + laser_y) * zoom
+                        Ellipse(pos=(self.x + sx - 5, self.y + sy - 5), size=(10, 10))
+            elif self.config["leveling"]["active"]:
                 Color(*theme.map_leveling)
                 PushMatrix()
                 Translate(self.x + origin_x * zoom, self.y + origin_y * zoom)
                 if not app.session.has_4axis:
-                    Rotate(angle=CNC.vars["rotation_angle"])
+                    Rotate(angle=rotation)
                 for x in Utils.xfrange(
                     self.config["leveling"]["xn_offset"],
                     CNC.vars["xmax"] - CNC.vars["xmin"] - self.config["leveling"]["xp_offset"],
@@ -2322,8 +2488,47 @@ class CNCWorkspace(Widget):
                             pos=((CNC.vars["xmin"] + x) * zoom - 5, (CNC.vars["ymin"] + y) * zoom - 5), size=(10, 10)
                         )
                 PopMatrix()
+
+            # the start WCS last, so nothing covers it; it may show the area of the WCS it probes for
+            if plan is not None:
+                draw_wcs(_name, plan["start_extents"], area_name=plan["follower"])
+            else:
+                # also for rotary jobs and without a program: the origin marker
+                draw_wcs(_name, dict(program_wcs).get(_name))
+
+            # overlapping origins hide each other, so cycle which of those dots is on top
+            overlap_groups = overlapping_origin_groups(origin_dots)
+            for dot in origin_dot_draw_order(origin_dots, self._overlap_cycle):
+                Color(*dot["color"])
+                radius = dot["radius"]
+                Ellipse(pos=(dot["x"] - radius, dot["y"] - radius), size=(2 * radius, 2 * radius))
+
             StencilUnUse()
             StencilPop()
+        self._sync_overlap_animation(bool(overlap_groups))
+
+    def _sync_overlap_animation(self, overlapping):
+        if overlapping:
+            if self.get_root_window() is None:
+                Clock.schedule_once(lambda *_: self.draw(), 0)
+                return
+            if self._overlap_clock is None:
+                self._overlap_clock = Clock.schedule_interval(self._advance_overlap_cycle, ORIGIN_DOT_CYCLE_SECONDS)
+            return
+        self.stop_overlap_animation()
+
+    def _advance_overlap_cycle(self, _dt):
+        if self.get_root_window() is None:
+            self.stop_overlap_animation()
+            return False
+        self._overlap_cycle += 1
+        self.draw()
+
+    def stop_overlap_animation(self):
+        if self._overlap_clock is not None:
+            self._overlap_clock.cancel()
+            self._overlap_clock = None
+        self._overlap_cycle = 0
 
     def on_draw(self, obj, value):
         self.draw()
@@ -3249,6 +3454,7 @@ class MachineSession(RelativeLayout):
         self.controller.set_reconnection_callbacks(
             self.attempt_reconnect, self.on_reconnect_failed, self.on_reconnect_success
         )
+        self.controller.wcs_table_callback = self.on_wcs_table
         # Fill basic global variables
         CNC.vars["state"] = NOT_CONNECTED
         CNC.vars["color"] = machine_state_color(NOT_CONNECTED)
@@ -3918,6 +4124,12 @@ class MachineSession(RelativeLayout):
         self.cmd_manager.current = "gcode_cmd_page"
         self.manual_cmd.focus = False
 
+    def open_control(self):
+        self.content.transition.direction = "left"
+        self.content.current = "Control"
+        # Jogging shortcuts are ignored while a text input has focus.
+        self.manual_cmd.focus = False
+
     def can_send_mdi_command(self):
         return self.state in ("Idle", "Pause") or str(self.allow_mdi_while_machine_running).lower() in ("1", "true")
 
@@ -3928,6 +4140,15 @@ class MachineSession(RelativeLayout):
             and not self.playing
             and not self._is_popup_open()
         )
+
+    def on_wcs_table(self):
+        # "get wcs" values arrive on the controller thread; the start job popup may show another WCS
+        Clock.schedule_once(self.refresh_start_wcs, 0)
+
+    def refresh_start_wcs(self, *args):
+        if self.coord_popup:
+            self.coord_popup.load_origin_label()
+            self.coord_popup.cnc_workspace.draw()
 
     def open_start_job_popup(self):
         if not self.can_open_start_job_popup():
@@ -3943,6 +4164,47 @@ class MachineSession(RelativeLayout):
             self.controller.resumeCommand()
         else:
             self.open_start_job_popup()
+
+    def toggle_job_pause(self):
+        """Pause the running job, or resume a paused one. Return whether either applied."""
+        if self.state == "Pause":
+            # Resuming starts motion, so not from behind a popup.
+            if self._is_popup_open():
+                return False
+            self.controller.resumeCommand()
+            return True
+        if self.state == "Run" and self.playing:
+            self.controller.suspendCommand()
+            return True
+        return False
+
+    def toggle_feed_hold(self):
+        """Hold the machine, or release the hold. Return whether either applied."""
+        holding = self.state == "Hold"
+        if not holding and self.state not in ("Run", "Idle"):
+            return False
+        # Releasing starts motion, so not from behind a popup. Holding always works.
+        if holding and self._is_popup_open():
+            return False
+        self.controller.toggleFeedholdCommand(holding)
+        return True
+
+    def adjust_feed_override(self, offset):
+        """Add `offset` percentage points to the feed override, or reset it when None."""
+        if self.state not in ("Idle", "Run") or self._is_popup_open():
+            return False
+        # The slider only follows the machine while its drop-down is open. Start from the
+        # value the machine reports, unless a recent request has yet to show up there.
+        requested_at, requested = self.control_list["feedrate_scale"]
+        current = requested if time.time() - requested_at <= 3 else self._cnc_source().get("OvFeed", 100)
+        slider = self.feed_drop_down.scale_slider
+        value = 100 if offset is None else max(slider.min, min(slider.max, current + offset))
+        if value != current:
+            self.update_control("feedrate_scale", value)
+        if slider.value != value:
+            slider.set_flag = True  # already requested above
+            slider.value = value
+        return True
 
     def send_bug_report(self):
         webbrowser.open("https://github.com/Carvera-Community/Carvera_Controller/issues/new")
@@ -4451,7 +4713,7 @@ class MachineSession(RelativeLayout):
             self._finish_pcb_review(run)
             self.show_message_popup(
                 tr._(
-                    "PCB recovery support was not confirmed. Check the firmware version and connection. Job not started."
+                    "PCB setup requires firmware with M377 R2 W1 support. Check the connection and firmware. Job not started."
                 ),
                 False,
             )
@@ -4525,7 +4787,7 @@ class MachineSession(RelativeLayout):
             run = self._pcb_run = PcbRun(file_name, config["x_points"], config["y_points"], adaptive, self.controller)
             self._pcb_listener = register_serial_listener(self._pcb_line, session=self)
             Clock.schedule_once(partial(self._pcb_timeout, run), 5)
-            self.controller.executeCommand(f"M377 Q{run.job} R2")
+            self.controller.executeCommand(f"M377 Q{run.job} R2 W1")
             return
         self._queue_play(file_name, start_line)
 
@@ -4539,7 +4801,7 @@ class MachineSession(RelativeLayout):
         # without feed moves, or inside the path area without margin, Z probe or leveling)
         self.controller.liftToClearance(buffer=True)
         # apply and play
-        self.apply(True, pcb_job)
+        self.apply(True, select_wcs=not start_line, pcb_job=pcb_job)
         # play file
         CNC.vars["playedseconds"] = 0
         if start_line:
@@ -4549,29 +4811,36 @@ class MachineSession(RelativeLayout):
             self.controller.playCommand(file_name, has_ocodes=self.file_has_ocodes, pcb_job=pcb_job)
 
     # -----------------------------------------------------------------------
-    def apply(self, buffer=False, pcb_job=None):
+    def apply(self, buffer=False, select_wcs=True, pcb_job=None):
         if tutorial_blocks_motion():
             return
         app = App.get_running_app()
-
-        if self.has_4axis:
-            self.controller.wcsClearRotation()
 
         goto_origin = False
         apply_margin = self.coord_config["margin"]["active"]
         apply_zprobe = self.coord_config["zprobe"]["active"]
         apply_leveling = self.coord_config["leveling"]["active"]
+        # resuming from a line runs in the active WCS, so only a full start works per WCS
+        plan = self.controller.autoProbePlan(self.coord_config) if select_wcs else None
         # set goto path origin flag if no ATC and not in path area
         if self.has_4axis:
             goto_origin = True
         elif not apply_margin and not apply_zprobe and not apply_leveling:
-            if (
+            if plan is not None:
+                goto_origin = plan["outside"]
+            elif (
                 CNC.vars["wx"] < CNC.vars["xmin"]
                 or CNC.vars["wx"] > CNC.vars["xmax"]
                 or CNC.vars["wy"] < CNC.vars["ymin"]
                 or CNC.vars["wy"] > CNC.vars["ymax"]
             ):
                 goto_origin = True
+
+        # M495 runs in the active WCS, so select the one the program starts in first; autoCommand does
+        # that with a plan
+        start_wcs = self.controller.programStartWCS()
+        if select_wcs and plan is None and start_wcs is not None:
+            self.controller.executeCommand(("buffer " if buffer else "") + start_wcs)
 
         zprobe_abs = False
         # calculate zprobe offset
@@ -4602,6 +4871,7 @@ class MachineSession(RelativeLayout):
                 self.coord_config["leveling"]["yp_offset"],
             ],
             self.upcoming_tool,
+            plan=plan,
             pcb_job=pcb_job,
             pcb_adaptive=bool(pcb_job and self._pcb_run and self._pcb_run.adaptive),
         )
@@ -4629,7 +4899,9 @@ class MachineSession(RelativeLayout):
             origin_x += CNC.vars["anchor1_x"] + CNC.vars["rotation_offset_x"]
             origin_y += CNC.vars["anchor1_y"] + CNC.vars["rotation_offset_y"]
 
-        self.controller.wcsSetM(origin_x, origin_y, None, None)
+        # the WCS the job starts in, as shown in the start job popup; another one shows "get wcs" values
+        self.controller.wcsSetM(origin_x, origin_y, None, None, self.controller.startWCSOrigin()[0])
+        self.controller.viewWCS()
 
         # refresh after 1 seconds
         Clock.schedule_once(self.refresh_work_origin, 1)
@@ -10306,6 +10578,22 @@ class MachineSession(RelativeLayout):
         if command is not None:
             self.controller.jog(command)
 
+    def adjust_jog_setting(self, action_id):
+        """Move the jog speed or a step size to the next larger or smaller choice."""
+        setting, direction = action_id.rsplit("_", 1)
+        # The choices are listed from the largest to the smallest.
+        offset = -1 if direction == "increase" else 1
+        if setting == "jog_speed":
+            self.jog_speed_drop_down.step(offset)
+            return
+        if self.controller.jog_mode == Controller.JOG_MODE_CONTINUOUS:
+            # Step sizes are unused, and their spinners disabled, in this mode.
+            return
+        spinner = getattr(self, setting)
+        value = item_at_offset(spinner.values, spinner.values.index(spinner.text), offset)
+        if value is not None:
+            spinner.text = value
+
     def _theme_editor(self):
         """The theme editor, once the settings popup has built that page."""
         popup = getattr(self, "config_popup", None)
@@ -11202,10 +11490,11 @@ class MachineSession(RelativeLayout):
             self.coord_popup.set_config("leveling", "active", False)
             self.coord_popup.set_config("origin", "anchor", 3)
         else:
+            _name, wcox, wcoy, _rotation = self.controller.startWCSOrigin()
             if (
                 self.has_anchor2
-                and (CNC.vars["wcox"] - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"]) >= 0
-                and (CNC.vars["wcoy"] - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"]) >= 0
+                and (wcox - CNC.vars["anchor1_x"] - CNC.vars["anchor2_offset_x"]) >= 0
+                and (wcoy - CNC.vars["anchor1_y"] - CNC.vars["anchor2_offset_y"]) >= 0
             ):
                 self.coord_popup.set_config("origin", "anchor", 2)
             else:
