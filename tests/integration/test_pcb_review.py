@@ -22,7 +22,8 @@ def job(kivy_app, connected_idle_state, monkeypatch):
     monkeypatch.setattr(root.controller, "thread", object())
     monkeypatch.setattr(root.controller, "connection_address", "offline", raising=False)
     monkeypatch.setattr(root.controller, "executeCommand", sent.append)
-    # Status polling otherwise injects version queries into the simulated job stream.
+    # Keep background metadata polls out of the recorded machine commands.
+    monkeypatch.setattr(root.controller, "queryModel", lambda *_: None)
     monkeypatch.setattr(root.controller, "queryVersion", lambda *_: None)
     monkeypatch.setattr(root, "model", "C1")
     monkeypatch.setattr(root, "selected_remote_filename", "/sd/copper.nc")
